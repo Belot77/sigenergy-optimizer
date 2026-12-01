@@ -138,6 +138,8 @@ class Haos49CharacterizationCase(unittest.TestCase):
     def optimizer(
         self,
         ha: object | None = None,
+        *,
+        import_history_local_time: datetime | None = None,
         **overrides: object,
     ) -> SigEnergyOptimizer:
         values: dict[str, object] = {
@@ -170,7 +172,10 @@ class Haos49CharacterizationCase(unittest.TestCase):
         values.update(overrides)
         optimizer = SigEnergyOptimizer(ha or RecordingHA(), Settings(**values))
         self._optimizers.append(optimizer)
-        seed_complete_import_history(optimizer, self.FIXED_AFTERNOON)
+        history_through = self.FIXED_AFTERNOON
+        if import_history_local_time is not None:
+            history_through = import_history_local_time.replace(tzinfo=optimizer._tz)
+        seed_complete_import_history(optimizer, history_through)
         return optimizer
 
     @staticmethod
@@ -181,8 +186,8 @@ class Haos49CharacterizationCase(unittest.TestCase):
         **overrides: object,
     ) -> SolarState:
         sunrise_date = when.date() + (timedelta(days=1) if sun_above_horizon else timedelta())
-        next_sunrise = datetime.combine(sunrise_date, time(7, 0))
-        next_sunset = datetime.combine(when.date(), time(18, 0))
+        next_sunrise = datetime.combine(sunrise_date, time(7, 0), tzinfo=when.tzinfo)
+        next_sunset = datetime.combine(when.date(), time(18, 0), tzinfo=when.tzinfo)
         if when >= next_sunset:
             next_sunset += timedelta(days=1)
 

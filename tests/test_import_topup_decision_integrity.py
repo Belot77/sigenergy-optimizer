@@ -22,9 +22,13 @@ def context():
     case = tier_fixtures.FourTierDecisionTests()
     case.setUp()
     try:
-        optimizer = case.optimizer(max_battery_soc=100)
         when = case.FIXED_AFTERNOON
-        seed_complete_import_history(optimizer, when - timedelta(minutes=2))
+        optimizer = case.optimizer(
+            max_battery_soc=100,
+            import_history_local_time=when - timedelta(minutes=2),
+        )
+        when = when.replace(tzinfo=optimizer._tz)
+        case.FIXED_AFTERNOON = when
         yield case, optimizer, when
     finally:
         case.tearDown()

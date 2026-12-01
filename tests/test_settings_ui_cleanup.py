@@ -33,7 +33,10 @@ class SettingsUiCleanupTests(unittest.TestCase):
     def test_24_hour_trace_download_uses_auth_ticket_and_native_download(self) -> None:
         template = TEMPLATE_PATH.read_text(encoding="utf-8")
         self.assertIn('onclick="loadDecisionTrace()">Decision Trace</button>', template)
-        self.assertIn('onclick="copyDecisionTrace()">Copy Trace JSON</button>', template)
+        self.assertRegex(
+            template,
+            r'<button\b[^>]*\s+onclick="copyDecisionTrace\(this\)"[^>]*>\s*Copy Trace JSON\s*</button>',
+        )
         self.assertIn('onclick="download24HourTrace(this)"', template)
         self.assertIn('>24 Hour Trace</button>', template)
         action = template.split('async function download24HourTrace(btn)', 1)[1].split('function downloadLogs()', 1)[0]

@@ -534,8 +534,9 @@ class Phase1TariffTelemetryTrustCharacterizationTests(Haos49CharacterizationCase
         self.assertEqual(optimizer.get_power_caps_kw(state)[1], decision.ess_discharge_limit)
 
     def test_fresh_finite_optimizer_import_cost_remains_trusted(self) -> None:
-        optimizer = self.optimizer()
         now = datetime(2026, 1, 15, 9, 0, 0)
+        optimizer = self.optimizer(import_history_local_time=now - timedelta(minutes=5))
+        now = now.replace(tzinfo=optimizer._tz)
         state = SolarState(
             current_price=0.16,
             price_is_actual=True,
@@ -543,7 +544,6 @@ class Phase1TariffTelemetryTrustCharacterizationTests(Haos49CharacterizationCase
             daily_import_meter_value=1.0,
         )
         decision = Decision(import_limit=2.0)
-        seed_complete_import_history(optimizer, now - timedelta(minutes=5))
 
         optimizer._record_optimizer_import_topup(state, decision, now)
         summary = optimizer._state_store.optimizer_import_topup_summary("2026-01-15")
