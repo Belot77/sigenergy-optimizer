@@ -23,15 +23,13 @@ from test_phase1_solar_dynamic_charge_ceiling_characterization import (
 )
 
 
+SYDNEY = ZoneInfo("Australia/Sydney")
+
+
 class SolarNormalChargeCyclingCharacterizationTests(SolarDynamicChargeFixture):
-    START_SYDNEY = datetime(2026, 10, 25, 12, 0, 10, tzinfo=ZoneInfo("Australia/Sydney"))
-    # The shared state helper accepts host-local naive datetimes. Preserve the
-    # explicit Sydney instant independently of the test machine's timezone.
-    WHEN = datetime.fromtimestamp(START_SYDNEY.timestamp())
+    WHEN = datetime(2026, 10, 25, 12, 0, 10, tzinfo=SYDNEY)
     FIXED_AFTERNOON = WHEN  # Seed known-empty accounting for this synthetic day.
-    SUNSET_TS = datetime(
-        2026, 10, 25, 19, 29, 52, 793484, tzinfo=ZoneInfo("Australia/Sydney"),
-    ).timestamp()
+    SUNSET_TS = datetime(2026, 10, 25, 19, 29, 52, 793484, tzinfo=SYDNEY).timestamp()
     NORMAL_CHARGE_KW = 21.0
     REMAINING_KWH = 35.9018
 
@@ -101,7 +99,8 @@ class SolarNormalChargeCyclingCharacterizationTests(SolarDynamicChargeFixture):
         return state
 
     def _sequence(self, loads, *, per_step=None, offsets=None, optimizer_overrides=None):
-        optimizer = self._optimizer(**(optimizer_overrides or {}))
+        with patch.dict("os.environ", {"TZ": SYDNEY.key}):
+            optimizer = self._optimizer(**(optimizer_overrides or {}))
         decisions = []
         for index, load_kw in enumerate(loads):
             values = dict((per_step or {}).get(index, {}))
