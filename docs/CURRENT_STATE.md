@@ -2,9 +2,9 @@
 
 ## Published release and live verification
 
-`2.3.103-haos114` shows a compact Decision Trace with the latest Solcast status. Full JSON remains available on demand in the Logs tab. The original browser hang trigger was unconfirmed and verification on the installed dashboard remains open. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.103-haos114) · [Handover](AI_HANDOVER.md)
+`2.3.104-haos115` corrects the Control Summary for active Medium-tier export and closes two timing gaps in automatic import and fallback recovery. The combined suite passed 1,936 tests and 1,926 subtests with simulated Home Assistant. Three Windows filesystem tests were skipped. Confirm installation and live readbacks separately. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115) · [Handover](AI_HANDOVER.md)
 
-The latest confirmed Home Assistant runtime is `.113`. On 26 November 2026 at 18:42:14 AEDT, it recovered the previously verified 18:33:47 poll across a clean Optimizer restart. The checkpoint preserved the forecast's original expiry bound. The `.112` Home Assistant release was withheld. [Restart control contract](CONTROL_CONTRACT.md#clean-optimizer-restart)
+The 3 December 2026 Decision Trace confirms `.114` running in Home Assistant. Its compact preview and on-demand full JSON are available in the Logs tab. On 26 November at 18:42:14 AEDT, `.113` recovered the previously verified 18:33:47 Solcast poll across a clean Optimizer restart and preserved the original expiry bound. [Previous release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.103-haos114) · [Restart control contract](CONTROL_CONTRACT.md#clean-optimizer-restart)
 
 ## Solar Override status wording — .106
 

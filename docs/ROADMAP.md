@@ -1,8 +1,10 @@
 # Roadmap
 
-## Current release 2.3.103-haos114
+## Current release 2.3.104-haos115
 
-Confirm that Decision Trace opens promptly in Home Assistant and that **Copy Trace JSON** exports all selected rows on demand. The `.113` live Solcast restart test passed on 26 November. [Publication receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.103-haos114) · [Live verification](CURRENT_STATE.md#published-release-and-live-verification)
+After installation, compare the Medium export summary with Power Status and check the reported import limit across a natural Demand Window change. The first-cycle deadline boundary was verified in simulation. Inspect a naturally occurring live fallback when available. [Publication receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115) · [Live verification](CURRENT_STATE.md#published-release-and-live-verification)
+
+Confirm that the Decision Trace preview opens promptly in Home Assistant and that **Copy Trace JSON** returns all selected rows.
 
 Observe Solar Bypass budget decisions, the corrected Solar Override summary, ordinary ESS saves, and qualifying Evening Boost sunset behavior during normal use. The operator deferred the proposed Force settlement gate to preserve responsive Force presets.
 
