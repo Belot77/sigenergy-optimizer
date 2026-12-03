@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Recheck Demand Window immediately before a positive automatic grid-import limit write. If current OFF cannot be verified, request the existing restrictive close where authority permits and leave the original import decision uncommitted.
+
 ## 2.3.103-haos114
 
 - Open a compact Decision Trace preview with the latest Solcast verification status and up to 20 recent decisions.

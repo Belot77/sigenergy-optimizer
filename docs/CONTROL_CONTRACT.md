@@ -739,6 +739,10 @@ still cannot certify permission or accounting coverage. Unknown cost alone is
 advisory under the import-cost policy above; any independent authority,
 permission, flow or settlement failure retains its existing protective effect.
 
+### Normal automatic import dispatch revalidates Demand Window
+
+Before sending a normal positive automatic grid-import limit, the dispatcher includes the configured Demand Window sensor in its final Automated and Remote EMS authority read. Only a trusted current OFF within the existing 360-second freshness boundary permits the positive write. ON or untrusted evidence takes the restrictive path, which can request the existing `0.01 kW` import close after rechecking authority. This local correction leaves the original positive application incomplete and import permission unconfirmed. It applies when the optimizer sends a positive limit write. Selection of the EMS charge mode and an unchanged limit that needs no write continue to follow the decision-time snapshot. Physical grid power must be verified separately in meter data.
+
 ## Trusted non-positive import price
 
 The following policy is approved but not yet implemented. Trusted actual import price `<= 0 $/kWh` is an explicit high-priority charging owner:

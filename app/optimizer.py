@@ -8787,23 +8787,22 @@ class SigEnergyOptimizer:
                 self._record_solar_completion_msc_report(obj)
             return matched
 
+        normal_import_blocked_at_dispatch = False
+
         async def _automatic_number(
             entity: str, value: float, *, restrictive: bool = False, exact: bool = False,
             recovery: Optional[tuple[float, float]] = None,
         ) -> bool:
-            nonlocal reused_export_request
+            nonlocal reused_export_request, normal_import_blocked_at_dispatch
             evidence: dict[str, dict[str, Any]] = {}
-            fallback_import_recovery = bool(
-                recovery is not None and entity == cfg.grid_import_limit
-                and value > 0.011
-            )
+            positive_grid_import = entity == cfg.grid_import_limit and value > 0.011
             if recovery is not None or (entity == cfg.grid_export_limit and value > 0.011 and d.requires_verified_msc_before_export):
                 evidence[cfg.ems_mode_select] = {}
                 evidence[cfg.grid_export_limit] = {}
             if maintenance_epoch is not None and recovery is None and not restrictive:
                 evidence[cfg.ems_mode_select] = {}
                 evidence[cfg.grid_export_limit] = {}
-            if fallback_import_recovery:
+            if positive_grid_import:
                 evidence[cfg.demand_window_sensor] = {}
             # Fallback restores house-serving capability under MSC, using its
             # separate recovery proof rather than the original export target.
@@ -8836,10 +8835,9 @@ class SigEnergyOptimizer:
                     and abs(float(current['state']) - value) <= 0.001
                 ):
                     return False
-            if fallback_import_recovery:
-                # Use the same final read as authority and settlement. A late
-                # Demand Window veto requires a close even before settlement;
-                # the restrictive request rechecks authority, including takeover.
+            if positive_grid_import:
+                # A late Demand Window veto requires a close under refreshed
+                # restrictive authority, including any operator takeover.
                 current_demand = evidence.get(cfg.demand_window_sensor)
                 if not (
                     isinstance(current_demand, dict)
@@ -8849,6 +8847,10 @@ class SigEnergyOptimizer:
                         observed_at=datetime.now(timezone.utc),
                     )
                 ):
+                    if recovery is None:
+                        normal_import_blocked_at_dispatch = True
+                        d.trace_gates["demand_window_import_dispatch_blocked"] = True
+                        return False
                     return await _automatic_number(
                         cfg.grid_import_limit, 0.01, restrictive=True,
                     )
@@ -10032,6 +10034,12 @@ class SigEnergyOptimizer:
         if import_write_required:
             ok_import = await _automatic_number(cfg.grid_import_limit, import_val, restrictive=import_val <= near_zero)
             if not ok_import:
+                if normal_import_blocked_at_dispatch:
+                    restrictions = await _independent_restrictions()
+                    return _ActuatorApplicationResult(
+                        succeeded=False,
+                        error="; ".join(["Demand Window blocked positive import at dispatch", *restrictions]),
+                    )
                 return await _safe_fallback(f"failed setting import limit to {import_val:.2f}kW")
 
         # ESS charge / discharge limits

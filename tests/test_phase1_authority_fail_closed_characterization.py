@@ -492,6 +492,7 @@ class Phase1AuthorityFailClosedCharacterizationTests(Haos49CharacterizationCase)
         # The second cycle receives an actual current ON report, independently
         # of turn_on's successful return in the first cycle.
         ha._record_state_value(optimizer.cfg.ha_control_switch, "on")
+        ha._record_state_value(optimizer.cfg.demand_window_sensor, "off")
         cycle_2_state = self._negative_import_state(
             optimizer.cfg.automated_option,
             True,

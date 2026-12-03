@@ -207,6 +207,7 @@ def test_activated_manual_or_off_identity_cannot_use_old_authority_for_ems(
 
 @pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
 def test_unchanged_identity_still_allows_intended_grid_first(rig, batch):
+    rig.ha.observe(rig.opt.cfg.demand_window_sensor, "off")
     result = asyncio.run(_race(
         rig, {"sigenergy_mode_select": rig.opt.cfg.sigenergy_mode_select}, batch=batch,
     ))
@@ -220,6 +221,7 @@ def test_unchanged_identity_still_allows_intended_grid_first(rig, batch):
 @pytest.mark.parametrize("batch", [False, True], ids=["single", "batch"])
 def test_bad_api_key_cannot_change_identity_during_authority_await(rig, batch):
     _seed_replacement(rig)
+    rig.ha.observe(rig.opt.cfg.demand_window_sensor, "off")
     result = asyncio.run(_race(
         rig, {"sigenergy_mode_select": _NEW_SELECTOR}, batch=batch, valid_key=False,
     ))
@@ -249,6 +251,7 @@ def test_identity_activated_before_transaction_blocks_stale_automated_state(rig,
 
 def test_fresh_replacement_automated_on_identity_can_apply_normally(rig):
     _seed_replacement(rig, owner=rig.opt.cfg.automated_option, remote="on")
+    rig.ha.observe(rig.opt.cfg.demand_window_sensor, "off")
 
     async def run():
         transport = httpx.ASGITransport(app=_app(rig), client=("198.51.100.14", 12345))

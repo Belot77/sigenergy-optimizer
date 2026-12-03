@@ -1,5 +1,11 @@
 # SigEnergy Optimizer AI Handover
 
+## Demand Window at automatic import dispatch
+
+In simulation, the optimizer chose grid charging while Demand Window was OFF and sent a positive import-limit request after the sensor turned ON. The local candidate checks the configured Demand Window sensor in the final authority read for that write. ON or untrusted evidence withholds the positive target and takes the existing restrictive path. If Automated authority is lost, the restrictive path follows the existing ownership rules. The original positive decision remains uncommitted and import permission stays unconfirmed for that cycle.
+
+For passive verification after a future release, compare Demand Window, the `demand_window_import_dispatch_blocked` trace gate and the reported grid import limit. In simulation, switch the sensor during an awaited request and check that a current OFF permits import, other evidence blocks it, and Manual or Force takeover stops automatic dispatch. In live Automated operation, observe a normal Demand Window change and compare requested limits with HA readback. The change covers positive import-limit writes. Withhold the local candidate or use a scoped revert for rollback. [Control contract](CONTROL_CONTRACT.md#normal-automatic-import-dispatch-revalidates-demand-window)
+
 ## Decision Trace preview
 
 Release `2.3.103-haos114` opens a compact view with the latest Solcast state, verified poll and expiry, plus up to 20 recent decisions. The preview uses a small read endpoint with a request timeout. **Copy Trace JSON** fetches the full selected row count on demand. **24 Hour Trace** downloads the persisted history.

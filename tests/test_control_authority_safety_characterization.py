@@ -356,6 +356,7 @@ def test_unknown_selection_and_confirmed_manual_takeover_remain_distinct(rig):
     original_optimizer = rig.opt
     rig.clock.advance()
     rig.automated()
+    rig.ha.observe(cfg.demand_window_sensor, "off")
     verified = rig.read()
     assert rig.opt is original_optimizer
     assert verified.sigenergy_mode == cfg.automated_option
@@ -392,6 +393,7 @@ def test_confirmed_force_takeover_then_uncertainty_does_not_reclaim_automated_co
 
 @pytest.mark.parametrize("restart", [False, True], ids=["startup", "restart"])
 def test_legitimate_startup_auto_enable_waits_for_observed_on_and_recovers(rig, restart):
+    rig.ha.observe(rig.opt.cfg.demand_window_sensor, "off")
     if restart:
         rig.automated()
         previous_optimizer = rig.opt
