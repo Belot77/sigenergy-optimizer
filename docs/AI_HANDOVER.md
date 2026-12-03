@@ -1,20 +1,24 @@
 # SigEnergy Optimizer AI Handover
 
-## Demand Window at automatic import dispatch
+## Release 2.3.104-haos115
 
-In simulation, the optimizer chose grid charging while Demand Window was OFF and sent a positive import-limit request after the sensor turned ON. The local candidate checks the configured Demand Window sensor in the final authority read for that write. ON or untrusted evidence withholds the positive target and takes the existing restrictive path. If Automated authority is lost, the restrictive path follows the existing ownership rules. The original positive decision remains uncommitted and import permission stays unconfirmed for that cycle.
+This release contains three separately reviewable commits. The simulated suite passed 1,936 tests and 1,926 subtests. Three Windows filesystem tests were skipped. Home Assistant installation and physical acceptance are pending. The immutable `.114` release or a pre-update add-on backup provides rollback. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115)
 
-For passive verification after a future release, compare Demand Window, the `demand_window_import_dispatch_blocked` trace gate and the reported grid import limit. In simulation, switch the sensor during an awaited request and check that a current OFF permits import, other evidence blocks it, and Manual or Force takeover stops automatic dispatch. In live Automated operation, observe a normal Demand Window change and compare requested limits with HA readback. The change covers positive import-limit writes. Withhold the local candidate or use a scoped revert for rollback. [Control contract](CONTROL_CONTRACT.md#normal-automatic-import-dispatch-revalidates-demand-window)
+### Demand Window at automatic import dispatch
 
-## First-cycle fallback recovery deadline
+In simulation, the optimizer chose grid charging while Demand Window was OFF and sent a positive import-limit request after the sensor turned ON. `.115` checks the configured Demand Window sensor in the final authority read for that write. ON or untrusted evidence withholds the positive target and takes the existing restrictive path. If Automated authority is lost, the restrictive path follows the existing ownership rules. The original positive decision remains uncommitted and import permission stays unconfirmed for that cycle.
 
-In simulation, the first fallback cycle could send a capability request when the final Home Assistant read reached the 15-second deadline, then report failure. The local candidate checks the existing deadline again immediately before dispatch. Recovery still requires fresh export-close and Maximum Self Consumption reports. A late Demand Window veto can still request a restrictive import close.
+After installation, compare Demand Window, the `demand_window_import_dispatch_blocked` trace gate and the reported grid import limit. In simulation, switch the sensor during an awaited request and check that a current OFF permits import, other evidence blocks it, and Manual or Force takeover stops automatic dispatch. In live Automated operation, observe a normal Demand Window change and compare requested limits with HA readback. The change covers positive import-limit writes. [Control contract](CONTROL_CONTRACT.md#normal-automatic-import-dispatch-revalidates-demand-window)
 
-For passive verification after a future release, inspect the Decision Trace and application log for the fallback result and later readback. In simulation, exercise final reads just before, at, and just after the deadline, and confirm a restrictive close remains available. In live Automated operation, use a naturally occurring recovery and compare requested limits with Home Assistant readback. The software deadline governs dispatch. Home Assistant acceptance alone does not prove a physical response. Withhold the local candidate or use a scoped revert for rollback. [Control contract](CONTROL_CONTRACT.md#first-cycle-fallback-recovery-deadline)
+### First-cycle fallback recovery deadline
 
-## Medium-tier export summary
+In simulation, the first fallback cycle could send a capability request when the final Home Assistant read reached the 15-second deadline, then report failure. `.115` checks the existing deadline again immediately before dispatch. Recovery still requires fresh export-close and Maximum Self Consumption reports. A late Demand Window veto can still request a restrictive import close.
 
-On 3 December 2026 at 20:34 AEDT the dashboard reported a 1.60 kW optimizer target, a matching Home Assistant limit and 1.59 kW of measured export while the summary said export was blocked below 90%. The local candidate reports Medium-tier export when that policy owns a positive battery export target. Simulation reproduced the old message after sunset with 44¢ feed-in, 50.3% SoC and zero PV. Review requested and measured power separately. Pending, failed and vetoed applications retain their existing status handling. Compare the summary with Power Status during a naturally occurring Medium export. A scoped revert rolls back the wording.
+After installation, inspect the Decision Trace and application log for the fallback result and later readback. In simulation, exercise final reads just before, at, and just after the deadline, and confirm a restrictive close remains available. In live Automated operation, use a naturally occurring recovery and compare requested limits with Home Assistant readback. The software deadline governs dispatch. Physical response requires separate verification. [Control contract](CONTROL_CONTRACT.md#first-cycle-fallback-recovery-deadline)
+
+### Medium-tier export summary
+
+On 3 December 2026 at 20:34 AEDT the dashboard reported a 1.60 kW optimizer target, a matching Home Assistant limit and 1.59 kW of measured export while the summary said export was blocked below 90%. `.115` reports Medium-tier export when that policy owns a positive battery export target. Simulation reproduced the old message after sunset with 44¢ feed-in, 50.3% SoC and zero PV. Compare the summary with the requested and measured power in Power Status during a naturally occurring Medium export.
 
 ## Decision Trace preview
 

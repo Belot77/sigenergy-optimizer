@@ -1,5 +1,9 @@
 # SigEnergy Optimizer for Home Assistant OS
 
+## Release 2.3.104-haos115
+
+The Control Summary identifies active Medium-tier battery export. The optimizer also checks Demand Window before positive automatic import-limit writes and enforces the first-cycle fallback deadline at dispatch. [Handover](docs/AI_HANDOVER.md) · [Release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115)
+
 ## Release 2.3.103-haos114
 
 **Logs → Decision Trace** shows up to 20 recent decisions and the latest Solcast verification status, poll and expiry. **Copy Trace JSON** fetches the selected number of complete rows when clicked. If the browser asks for another click, use the same button to copy the prepared trace. **24 Hour Trace** exports the persisted history. [Handover](docs/AI_HANDOVER.md)
