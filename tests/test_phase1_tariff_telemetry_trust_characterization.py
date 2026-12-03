@@ -452,6 +452,117 @@ class Phase1TariffTelemetryTrustCharacterizationTests(Haos49CharacterizationCase
         self.assertEqual(0.1, decision.pv_max_power_limit)
         self.assertEqual(0.01, decision.ess_discharge_limit)
 
+    def _tick_with_late_demand_window(
+        self, demand: str, *, takeover: str | None = None, close_succeeds: bool = True,
+    ):
+        when = self.FIXED_AFTERNOON
+        optimizer, state, decision = self._read_and_decide(
+            when=when, price_state="-0.35", battery_soc=30.0,
+            available_discharge_kwh=9.0, forecast_remaining_kwh=0.0,
+        )
+        self.assertTrue(state.demand_window_observed)
+        self.assertFalse(state.demand_window_active)
+        self.assertTrue(state.current_import_limit_observed)
+        self.assertEqual(0.01, state.current_import_limit)
+        self.assertEqual(MODE_CMD_CHARGE_GRID, decision.ems_mode)
+        self.assertGreater(decision.import_limit, 0.011)
+
+        ha, cfg = optimizer.ha, optimizer.cfg
+        sensor = cfg.demand_window_sensor
+        original_select = ha.select_option
+        original_bulk_states = ha.bulk_states
+        original_set_number = ha.set_number
+        prior_decision = optimizer._last_decision
+        mode_requested = False
+        demand_read = False
+
+        async def select_option(entity_id, value):
+            nonlocal mode_requested
+            accepted = await original_select(entity_id, value)
+            if entity_id == cfg.ems_mode_select and value == MODE_CMD_CHARGE_GRID:
+                mode_requested = True
+                if demand == "missing":
+                    ha.states.pop(sensor)
+                elif demand == "stale_off":
+                    ha.states[sensor] = self._entity("off", when - timedelta(minutes=7))
+                else:
+                    ha.states[sensor] = self._entity(demand, when)
+            return accepted
+
+        async def bulk_states(entity_ids):
+            nonlocal demand_read
+            if mode_requested and cfg.sigenergy_mode_select in entity_ids:
+                current_demand_read = sensor in entity_ids
+                if ((takeover == "joint" and current_demand_read)
+                        or (takeover == "close" and demand_read and not current_demand_read)):
+                    ha.states[cfg.sigenergy_mode_select] = self._entity(cfg.manual_option, when)
+                demand_read |= current_demand_read
+            return await original_bulk_states(entity_ids)
+
+        async def set_number(entity_id, value):
+            if entity_id == cfg.grid_import_limit and value <= 0.011 and not close_succeeds:
+                ha.calls.append(("set_number", entity_id, value))
+                return False
+            return await original_set_number(entity_id, value)
+
+        with (
+            self.optimizer_time(when),
+            patch.object(optimizer, "_read_state", return_value=state),
+            patch.object(ha, "select_option", select_option),
+            patch.object(ha, "bulk_states", bulk_states),
+            patch.object(ha, "set_number", set_number),
+        ):
+            asyncio.run(optimizer._safe_tick())
+        self.assertTrue(mode_requested)
+        import_writes = [
+            value for action, entity_id, value in ha.calls
+            if action == "set_number" and entity_id == cfg.grid_import_limit
+        ]
+        return optimizer, prior_decision, decision.import_limit, import_writes
+
+    def test_late_unavailable_or_active_demand_closes_normal_import(self) -> None:
+        for demand in ("on", "unknown", "missing", "stale_off"):
+            with self.subTest(demand=demand):
+                optimizer, prior, _, writes = self._tick_with_late_demand_window(demand)
+                self.assertEqual([0.01], writes)
+                self.assertIs(prior, optimizer._last_decision)
+                self.assertFalse(optimizer._import_topup_ledger.permission_known)
+                self.assertIn("Demand Window", optimizer._last_cycle_error)
+                cfg = optimizer.cfg
+                self.assertIn(("set_number", cfg.ess_max_discharging_limit, 0.01), optimizer.ha.calls)
+                self.assertIn(("set_number", cfg.pv_max_power_limit, 0.1), optimizer.ha.calls)
+
+    def test_current_off_permits_normal_import_and_commits_permission(self) -> None:
+        optimizer, prior, target, writes = self._tick_with_late_demand_window("off")
+        self.assertEqual([target], writes)
+        self.assertIsNot(prior, optimizer._last_decision)
+        self.assertEqual(target, optimizer._last_decision.import_limit)
+        self.assertTrue(optimizer._import_topup_ledger.permission_known)
+        self.assertTrue(optimizer._import_topup_ledger.import_active)
+        self.assertEqual("", optimizer._last_cycle_error)
+        authority = optimizer.cfg
+        self.assertIn(
+            [authority.sigenergy_mode_select, authority.ha_control_switch, authority.demand_window_sensor],
+            optimizer.ha.bulk_state_calls,
+        )
+
+    def test_late_demand_does_not_override_manual_takeover(self) -> None:
+        for takeover in ("joint", "close"):
+            with self.subTest(takeover=takeover):
+                optimizer, prior, _, writes = self._tick_with_late_demand_window(
+                    "on", takeover=takeover,
+                )
+                self.assertEqual([], writes)
+                self.assertIs(prior, optimizer._last_decision)
+                self.assertFalse(optimizer._import_topup_ledger.permission_known)
+
+    def test_late_demand_close_failure_leaves_permission_unconfirmed(self) -> None:
+        optimizer, prior, _, writes = self._tick_with_late_demand_window("on", close_succeeds=False)
+        self.assertEqual([0.01], writes)
+        self.assertIs(prior, optimizer._last_decision)
+        self.assertFalse(optimizer._import_topup_ledger.permission_known)
+        self.assertIn("grid import safety close returned failure", optimizer._last_cycle_error)
+
     def test_fresh_finite_positive_low_fit_preserves_only_msc_surplus(self) -> None:
         optimizer, state, decision = self._read_and_decide(
             price_state="0.30",

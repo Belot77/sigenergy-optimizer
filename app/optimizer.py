@@ -8787,23 +8787,23 @@ class SigEnergyOptimizer:
                 self._record_solar_completion_msc_report(obj)
             return matched
 
+        normal_import_blocked_at_dispatch = False
+
         async def _automatic_number(
             entity: str, value: float, *, restrictive: bool = False, exact: bool = False,
             recovery: Optional[tuple[float, float]] = None,
+            recovery_budget_current: Optional[Callable[[], bool]] = None,
         ) -> bool:
-            nonlocal reused_export_request
+            nonlocal reused_export_request, normal_import_blocked_at_dispatch
             evidence: dict[str, dict[str, Any]] = {}
-            fallback_import_recovery = bool(
-                recovery is not None and entity == cfg.grid_import_limit
-                and value > 0.011
-            )
+            positive_grid_import = entity == cfg.grid_import_limit and value > 0.011
             if recovery is not None or (entity == cfg.grid_export_limit and value > 0.011 and d.requires_verified_msc_before_export):
                 evidence[cfg.ems_mode_select] = {}
                 evidence[cfg.grid_export_limit] = {}
             if maintenance_epoch is not None and recovery is None and not restrictive:
                 evidence[cfg.ems_mode_select] = {}
                 evidence[cfg.grid_export_limit] = {}
-            if fallback_import_recovery:
+            if positive_grid_import:
                 evidence[cfg.demand_window_sensor] = {}
             # Fallback restores house-serving capability under MSC, using its
             # separate recovery proof rather than the original export target.
@@ -8836,10 +8836,9 @@ class SigEnergyOptimizer:
                     and abs(float(current['state']) - value) <= 0.001
                 ):
                     return False
-            if fallback_import_recovery:
-                # Use the same final read as authority and settlement. A late
-                # Demand Window veto requires a close even before settlement;
-                # the restrictive request rechecks authority, including takeover.
+            if positive_grid_import:
+                # A late Demand Window veto requires a close under refreshed
+                # restrictive authority, including any operator takeover.
                 current_demand = evidence.get(cfg.demand_window_sensor)
                 if not (
                     isinstance(current_demand, dict)
@@ -8849,6 +8848,10 @@ class SigEnergyOptimizer:
                         observed_at=datetime.now(timezone.utc),
                     )
                 ):
+                    if recovery is None:
+                        normal_import_blocked_at_dispatch = True
+                        d.trace_gates["demand_window_import_dispatch_blocked"] = True
+                        return False
                     return await _automatic_number(
                         cfg.grid_import_limit, 0.01, restrictive=True,
                     )
@@ -8938,6 +8941,10 @@ class SigEnergyOptimizer:
                     or abs(value - self._bound_ess_request_kw(d.ess_charge_limit, self.get_power_caps_kw(s)[0])) > 0.001
                 ):
                     return False
+            # Check the first-cycle budget after the final read and any
+            # independent Demand Window safety close, before recording a write.
+            if recovery_budget_current is not None and not recovery_budget_current():
+                return False
             requested_at = datetime.now(timezone.utc).timestamp()
             self._number_settlement_requests[entity] = (value, requested_at, exact)
             if entity == cfg.grid_export_limit and value > 0.011 and reused_msc_epoch is not None:
@@ -9220,29 +9227,30 @@ class SigEnergyOptimizer:
                 and export_requested_at is not None and msc_requested_at is not None
             )
 
+            def _recovery_budget_current() -> bool:
+                if not accepted_settlement_cause:
+                    return True
+                now = monotonic()
+                return (
+                    math.isfinite(now) and math.isfinite(restrictive_started)
+                    and restrictive_started <= now < restrictive_started + 15.0
+                )
+
             async def _recovery_number(entity: str, value: float) -> bool:
                 # Settlement can be superseded while awaiting another report or
                 # authority refresh. Recheck both immediately before recovery.
-                if export_requested_at is None or msc_requested_at is None:
+                if export_requested_at is None or msc_requested_at is None or not _recovery_budget_current():
                     return False
-                def within_budget() -> bool:
-                    now = monotonic()
-                    return bool(not accepted_settlement_cause or (
-                        math.isfinite(now) and math.isfinite(restrictive_started)
-                        and restrictive_started <= now < restrictive_started + 15.0
-                    ))
-                if not within_budget():
-                    return False
-                result = await _automatic_number(entity, value, recovery=(export_requested_at, msc_requested_at))
-                return result is True and within_budget()
+                result = await _automatic_number(
+                    entity, value, recovery=(export_requested_at, msc_requested_at),
+                    recovery_budget_current=_recovery_budget_current,
+                )
+                return result is True and _recovery_budget_current()
 
             if safe_recovery_observed:
                 # Settlement permits recovery only within limits still owned
                 # independently of this fallback's temporary safety clamp.
-                if accepted_settlement_cause and not (
-                    math.isfinite(restrictive_started) and math.isfinite(monotonic())
-                    and restrictive_started <= monotonic() < restrictive_started + 15.0
-                ):
+                if not _recovery_budget_current():
                     fallback_failures.append("accepted restrictive settlement deadline expired")
                     safe_recovery_observed = False
                 if safe_recovery_observed and not independent_import_blocked:
@@ -10032,6 +10040,12 @@ class SigEnergyOptimizer:
         if import_write_required:
             ok_import = await _automatic_number(cfg.grid_import_limit, import_val, restrictive=import_val <= near_zero)
             if not ok_import:
+                if normal_import_blocked_at_dispatch:
+                    restrictions = await _independent_restrictions()
+                    return _ActuatorApplicationResult(
+                        succeeded=False,
+                        error="; ".join(["Demand Window blocked positive import at dispatch", *restrictions]),
+                    )
                 return await _safe_fallback(f"failed setting import limit to {import_val:.2f}kW")
 
         # ESS charge / discharge limits
@@ -13564,6 +13578,8 @@ class SigEnergyOptimizer:
                     return f"Solar bypass active, export settling; measured {actual_export:.1f}kW"
                 return f"Solar bypass active, export currently closed"
             return f"Exporting {export_kw_label}, Solar bypass ({s.forecast_remaining_kwh:.1f}kWh left){est}"
+        if battery_export_owner == "medium_price" and target_export > 0.01:
+            return f"Exporting {export_kw_label}, Medium tier @ {fit_d}¢{est}"
         effective_floor = cfg.evening_aggressive_floor if evening_boost else cfg.min_export_target_soc
         if is_evening_or_night and forecast_guard and s.battery_soc < effective_floor:
             return f"Export blocked, below {effective_floor:.0f}% target"
