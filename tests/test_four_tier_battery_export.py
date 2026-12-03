@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -129,6 +129,33 @@ class FourTierDecisionTests(Haos49CharacterizationCase):
         self.assertEqual(2.4, d.export_limit)
         self.assertEqual("medium_price", d.trace_values["battery_export_final_owner"])
         self.assertEqual(MODE_CMD_DISCHARGE_PV, d.ems_mode)
+
+    def test_evening_summary_reports_medium_export_below_legacy_target(self):
+        site_zone = timezone(timedelta(hours=11))
+        when = datetime(2026, 12, 3, 20, 34, 14, tzinfo=site_zone)
+        optimizer = self.optimizer(
+            export_threshold_medium=0.30, min_export_target_soc=90.0, max_battery_soc=100.0,
+        )
+        optimizer._tz = site_zone
+        state = self.state(
+            when, sun_above_horizon=False, battery_soc=50.3, battery_capacity_kwh=40.32,
+            available_discharge_energy_kwh=20.3, pv_kw=0.0, load_kw=1.4,
+            grid_export_power_kw=1.59, battery_power_sensor_kw=-3.21,
+            current_ems_mode=MODE_CMD_DISCHARGE_PV, current_export_limit=1.6,
+            feedin_price=0.44, feedin_price_cents=44.0, current_price=0.58, current_price_cents=58.0,
+            forecast_remaining_kwh=0.0, forecast_tomorrow_kwh=148.47, demand_window_active=True,
+            next_sunrise_ts=datetime(2026, 12, 4, 5, 40, tzinfo=site_zone).timestamp(),
+        )
+        with patch.object(optimizer, "_optimizer_import_topup_summary_today", return_value={}):
+            decision = self.decide(optimizer, state, when)
+
+        self.assertEqual("medium_price", decision.trace_values["battery_export_final_owner"])
+        self.assertEqual(BATTERY_EXPORT, decision.export_intent)
+        self.assertEqual(MODE_CMD_DISCHARGE_PV, decision.ems_mode)
+        self.assertEqual(4.9, decision.export_limit)
+        self.assertEqual(0.0, decision.import_limit)
+        self.assertEqual("Exporting 1.6kW (set 4.9), Medium tier @ 44¢", decision.export_reason)
+        self.assertIn(decision.export_reason, decision.outcome_reason)
 
     def test_spike_full_power_and_hardware_bound_remain_separate(self):
         for full, cap, expected in ((False, 40, 25), (True, 40, 30), (True, 7.239, 7.23)):

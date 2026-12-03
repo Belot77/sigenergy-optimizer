@@ -4,6 +4,7 @@
 
 - Recheck Demand Window immediately before a positive automatic grid-import limit write. If current OFF cannot be verified, request the existing restrictive close where authority permits and leave the original import decision uncommitted.
 - Withhold permissive first-cycle fallback recovery writes when the final Home Assistant read reaches the existing 15-second settlement deadline. Keep restrictive actions available under their existing authority checks.
+- Identify positive Medium-tier battery export in the Control Summary instead of displaying the generic export-blocked message.
 
 ## 2.3.103-haos114
 

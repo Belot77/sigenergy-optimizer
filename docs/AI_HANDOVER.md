@@ -12,6 +12,10 @@ In simulation, the first fallback cycle could send a capability request when the
 
 For passive verification after a future release, inspect the Decision Trace and application log for the fallback result and later readback. In simulation, exercise final reads just before, at, and just after the deadline, and confirm a restrictive close remains available. In live Automated operation, use a naturally occurring recovery and compare requested limits with Home Assistant readback. The software deadline governs dispatch. Home Assistant acceptance alone does not prove a physical response. Withhold the local candidate or use a scoped revert for rollback. [Control contract](CONTROL_CONTRACT.md#first-cycle-fallback-recovery-deadline)
 
+## Medium-tier export summary
+
+On 3 December 2026 at 20:34 AEDT the dashboard reported a 1.60 kW optimizer target, a matching Home Assistant limit and 1.59 kW of measured export while the summary said export was blocked below 90%. The local candidate reports Medium-tier export when that policy owns a positive battery export target. Simulation reproduced the old message after sunset with 44¢ feed-in, 50.3% SoC and zero PV. Review requested and measured power separately. Pending, failed and vetoed applications retain their existing status handling. Compare the summary with Power Status during a naturally occurring Medium export. A scoped revert rolls back the wording.
+
 ## Decision Trace preview
 
 Release `2.3.103-haos114` opens a compact view with the latest Solcast state, verified poll and expiry, plus up to 20 recent decisions. The preview uses a small read endpoint with a request timeout. **Copy Trace JSON** fetches the full selected row count on demand. **24 Hour Trace** downloads the persisted history.

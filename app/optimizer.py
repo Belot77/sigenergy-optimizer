@@ -13578,6 +13578,8 @@ class SigEnergyOptimizer:
                     return f"Solar bypass active, export settling; measured {actual_export:.1f}kW"
                 return f"Solar bypass active, export currently closed"
             return f"Exporting {export_kw_label}, Solar bypass ({s.forecast_remaining_kwh:.1f}kWh left){est}"
+        if battery_export_owner == "medium_price" and target_export > 0.01:
+            return f"Exporting {export_kw_label}, Medium tier @ {fit_d}¢{est}"
         effective_floor = cfg.evening_aggressive_floor if evening_boost else cfg.min_export_target_soc
         if is_evening_or_night and forecast_guard and s.battery_soc < effective_floor:
             return f"Export blocked, below {effective_floor:.0f}% target"
