@@ -842,6 +842,10 @@ Each recheck must retain current authority, purpose, request identity/timestamp,
 
 Merged PR #70 adds only the `accepted_primary_msc_opening_unobserved` origin when an accepted primary MSC request misses exact proof during the existing three-second opening wait, and the subsequent accepted restrictive fallback also lacks proof. Use the existing nonextendable 15-second budget captured before the first fallback close. Require request-correlated close and new-MSC reports before permissive recovery; fresh contradictory open reports retire the attempt. Rejected or exceptional requests do not qualify. A fallback that fully settles inside the original short wait still leaves the initiating application failed. This is not a universal MSC error fix, and pending or command acceptance does not prove equipment response.
 
+### First-cycle fallback recovery deadline
+
+For an eligible accepted restrictive fallback, the final authority and settlement read counts toward the original 15-second budget even when recovery occurs in the first cycle. After that read, the dispatcher must still be strictly before the deadline to record or send a permissive recovery request. At or after the deadline, it withholds the request and reports recovery failure. An independent late Demand Window veto can still request the restrictive import close through the existing authority check. Request-correlated export closure and precise Maximum Self Consumption readback still govern recovery. A request dispatched before expiry may finish later under the existing outcome handling.
+
 ## Phase 2 transition contract
 
 Returning from deliberate battery export to an MSC surplus ceiling requires a multi-cycle observed transition:

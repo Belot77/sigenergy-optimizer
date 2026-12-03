@@ -284,6 +284,67 @@ class AcceptedRestrictiveSettlementSafetyTests(unittest.TestCase):
             with self.subTest(pause=kind):
                 asyncio.run(run(kind))
 
+    def test_first_cycle_recovery_checks_deadline_after_joint_authority_read(self):
+        async def run(read_returns_at, demand_window_on):
+            clock, ha, opt = self.case.scenario(first_ems=3.5)
+            cfg = opt.cfg
+            recovery_entities = {
+                cfg.grid_import_limit, cfg.ess_max_charging_limit,
+                cfg.ess_max_discharging_limit, cfg.pv_max_power_limit,
+            }
+            joint_read_start = []
+            ledger_before = {}
+
+            def delay_recovery_read(entities):
+                if joint_read_start or not {
+                    cfg.demand_window_sensor, cfg.grid_export_limit, cfg.ems_mode_select,
+                } <= entities:
+                    return
+                joint_read_start.append((clock.elapsed, len(ha.requests)))
+                ledger_before.update(opt._number_settlement_requests)
+                clock.elapsed = read_returns_at
+                if demand_window_on:
+                    ha.plant[cfg.demand_window_sensor] = "on"
+                ha.deliver()
+
+            with clock.active():
+                state = await opt._read_state()
+                self.assertTrue(state.demand_window_observed)
+                self.assertFalse(state.demand_window_active)
+                self.assertIsNone(opt._accepted_restrictive_settlement)
+                ha.metadata_hook = delay_recovery_read
+                result = await opt._apply(state, self.case.decision(1.0))
+                self.assertEqual(len(joint_read_start), 1)
+                read_started_at, requests_before_read = joint_read_start[0]
+                export_writes = [(at, value) for at, method, entity, value in ha.requests
+                                 if method == "set_number" and entity == cfg.grid_export_limit]
+                self.assertEqual(export_writes, [(0.0, 1.0), (3.0, .01)])
+                self.assertGreaterEqual(read_started_at, 4.0)
+                self.assertLess(read_started_at, read_returns_at)
+                self.assertFalse(result.succeeded)
+                self.assertTrue(result.fallback_attempted)
+                self.assert_not_pending(opt, result)
+                self.case.assert_closed_requests(ha, requests_before_read)
+                recovery_writes = [(entity, value) for _, method, entity, value in ha.requests[requests_before_read:]
+                                   if method == "set_number" and entity in recovery_entities]
+                restored_before_deadline = read_returns_at < 18.0
+                self.assertEqual(result.fallback_succeeded, restored_before_deadline)
+                if restored_before_deadline:
+                    self.assertEqual({entity for entity, value in recovery_writes if value > .011}, recovery_entities)
+                else:
+                    expected_writes = [(cfg.grid_import_limit, .01)] if demand_window_on else []
+                    self.assertEqual(recovery_writes, expected_writes)
+                    expected_ledger = dict(ledger_before)
+                    if demand_window_on:
+                        expected_ledger[cfg.grid_import_limit] = (.01, clock.at(read_returns_at).timestamp(), False)
+                    self.assertEqual(opt._number_settlement_requests, expected_ledger)
+
+        for read_returns_at, demand_window_on in (
+            (17.9, False), (18.0, False), (18.1, False), (18.0, True),
+        ):
+            with self.subTest(read_returns_at=read_returns_at, demand_window_on=demand_window_on):
+                asyncio.run(run(read_returns_at, demand_window_on))
+
     def test_charge_authority_await_crossing_deadline_cannot_dispatch_late_permissive_charge(self):
         async def run():
             clock, ha, opt = self.case.scenario()

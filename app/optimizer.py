@@ -8792,6 +8792,7 @@ class SigEnergyOptimizer:
         async def _automatic_number(
             entity: str, value: float, *, restrictive: bool = False, exact: bool = False,
             recovery: Optional[tuple[float, float]] = None,
+            recovery_budget_current: Optional[Callable[[], bool]] = None,
         ) -> bool:
             nonlocal reused_export_request, normal_import_blocked_at_dispatch
             evidence: dict[str, dict[str, Any]] = {}
@@ -8940,6 +8941,10 @@ class SigEnergyOptimizer:
                     or abs(value - self._bound_ess_request_kw(d.ess_charge_limit, self.get_power_caps_kw(s)[0])) > 0.001
                 ):
                     return False
+            # Check the first-cycle budget after the final read and any
+            # independent Demand Window safety close, before recording a write.
+            if recovery_budget_current is not None and not recovery_budget_current():
+                return False
             requested_at = datetime.now(timezone.utc).timestamp()
             self._number_settlement_requests[entity] = (value, requested_at, exact)
             if entity == cfg.grid_export_limit and value > 0.011 and reused_msc_epoch is not None:
@@ -9222,29 +9227,30 @@ class SigEnergyOptimizer:
                 and export_requested_at is not None and msc_requested_at is not None
             )
 
+            def _recovery_budget_current() -> bool:
+                if not accepted_settlement_cause:
+                    return True
+                now = monotonic()
+                return (
+                    math.isfinite(now) and math.isfinite(restrictive_started)
+                    and restrictive_started <= now < restrictive_started + 15.0
+                )
+
             async def _recovery_number(entity: str, value: float) -> bool:
                 # Settlement can be superseded while awaiting another report or
                 # authority refresh. Recheck both immediately before recovery.
-                if export_requested_at is None or msc_requested_at is None:
+                if export_requested_at is None or msc_requested_at is None or not _recovery_budget_current():
                     return False
-                def within_budget() -> bool:
-                    now = monotonic()
-                    return bool(not accepted_settlement_cause or (
-                        math.isfinite(now) and math.isfinite(restrictive_started)
-                        and restrictive_started <= now < restrictive_started + 15.0
-                    ))
-                if not within_budget():
-                    return False
-                result = await _automatic_number(entity, value, recovery=(export_requested_at, msc_requested_at))
-                return result is True and within_budget()
+                result = await _automatic_number(
+                    entity, value, recovery=(export_requested_at, msc_requested_at),
+                    recovery_budget_current=_recovery_budget_current,
+                )
+                return result is True and _recovery_budget_current()
 
             if safe_recovery_observed:
                 # Settlement permits recovery only within limits still owned
                 # independently of this fallback's temporary safety clamp.
-                if accepted_settlement_cause and not (
-                    math.isfinite(restrictive_started) and math.isfinite(monotonic())
-                    and restrictive_started <= monotonic() < restrictive_started + 15.0
-                ):
+                if not _recovery_budget_current():
                     fallback_failures.append("accepted restrictive settlement deadline expired")
                     safe_recovery_observed = False
                 if safe_recovery_observed and not independent_import_blocked:

@@ -6,6 +6,12 @@ In simulation, the optimizer chose grid charging while Demand Window was OFF and
 
 For passive verification after a future release, compare Demand Window, the `demand_window_import_dispatch_blocked` trace gate and the reported grid import limit. In simulation, switch the sensor during an awaited request and check that a current OFF permits import, other evidence blocks it, and Manual or Force takeover stops automatic dispatch. In live Automated operation, observe a normal Demand Window change and compare requested limits with HA readback. The change covers positive import-limit writes. Withhold the local candidate or use a scoped revert for rollback. [Control contract](CONTROL_CONTRACT.md#normal-automatic-import-dispatch-revalidates-demand-window)
 
+## First-cycle fallback recovery deadline
+
+In simulation, the first fallback cycle could send a capability request when the final Home Assistant read reached the 15-second deadline, then report failure. The local candidate checks the existing deadline again immediately before dispatch. Recovery still requires fresh export-close and Maximum Self Consumption reports. A late Demand Window veto can still request a restrictive import close.
+
+For passive verification after a future release, inspect the Decision Trace and application log for the fallback result and later readback. In simulation, exercise final reads just before, at, and just after the deadline, and confirm a restrictive close remains available. In live Automated operation, use a naturally occurring recovery and compare requested limits with Home Assistant readback. The software deadline governs dispatch. Home Assistant acceptance alone does not prove a physical response. Withhold the local candidate or use a scoped revert for rollback. [Control contract](CONTROL_CONTRACT.md#first-cycle-fallback-recovery-deadline)
+
 ## Decision Trace preview
 
 Release `2.3.103-haos114` opens a compact view with the latest Solcast state, verified poll and expiry, plus up to 20 recent decisions. The preview uses a small read endpoint with a request timeout. **Copy Trace JSON** fetches the full selected row count on demand. **24 Hour Trace** downloads the persisted history.
