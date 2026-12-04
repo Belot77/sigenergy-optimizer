@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.106-haos117
+
+- Keep normal PV and battery discharge capability available to serve the house when Demand Window blocks grid import, subject to existing independent limits. When the final import check rejects a previously approved import request, it also withholds the stale negative-price caps.
+
 ## 2.3.105-haos116
 
 - Keep qualified, positive Solar Bypass export selected when a competing Solar Override resolves to a closed target.

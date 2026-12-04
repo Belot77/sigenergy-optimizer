@@ -49,6 +49,7 @@ class Phase1TariffTelemetryTrustCharacterizationTests(Haos49CharacterizationCase
         include_negative_price_forecast: bool = False,
         battery_soc: float = 60.0,
         available_discharge_kwh: float = 18.0,
+        ess_rated_discharge_kw: float = 25.0,
         pv_kw: float = 0.0,
         load_kw: float = 1.0,
         forecast_remaining_kwh: float = 100.0,
@@ -76,7 +77,7 @@ class Phase1TariffTelemetryTrustCharacterizationTests(Haos49CharacterizationCase
                 when,
                 {"unit_of_measurement": "kWh"},
             ),
-            cfg.ess_rated_discharge_power_sensor: self._entity(25.0, when),
+            cfg.ess_rated_discharge_power_sensor: self._entity(ess_rated_discharge_kw, when),
             cfg.ess_rated_charge_power_sensor: self._entity(25.0, when),
             cfg.sun_entity: self._entity(
                 "above_horizon",
@@ -454,11 +455,14 @@ class Phase1TariffTelemetryTrustCharacterizationTests(Haos49CharacterizationCase
 
     def _tick_with_late_demand_window(
         self, demand: str, *, takeover: str | None = None, close_succeeds: bool = True,
+        ess_discharge_limit_kw: float = 25.0, ess_rated_discharge_kw: float = 25.0,
     ):
         when = self.FIXED_AFTERNOON
         optimizer, state, decision = self._read_and_decide(
             when=when, price_state="-0.35", battery_soc=30.0,
             available_discharge_kwh=9.0, forecast_remaining_kwh=0.0,
+            ess_discharge_limit_value=ess_discharge_limit_kw,
+            ess_rated_discharge_kw=ess_rated_discharge_kw,
         )
         self.assertTrue(state.demand_window_observed)
         self.assertFalse(state.demand_window_active)
@@ -529,8 +533,35 @@ class Phase1TariffTelemetryTrustCharacterizationTests(Haos49CharacterizationCase
                 self.assertFalse(optimizer._import_topup_ledger.permission_known)
                 self.assertIn("Demand Window", optimizer._last_cycle_error)
                 cfg = optimizer.cfg
-                self.assertIn(("set_number", cfg.ess_max_discharging_limit, 0.01), optimizer.ha.calls)
-                self.assertIn(("set_number", cfg.pv_max_power_limit, 0.1), optimizer.ha.calls)
+                self.assertFalse(any(
+                    action == "set_number" and entity in {
+                        cfg.ess_max_discharging_limit, cfg.pv_max_power_limit,
+                    }
+                    for action, entity, _ in optimizer.ha.calls
+                ))
+
+    def test_late_demand_preserves_independent_ess_discharge_limits(self) -> None:
+        cases = (
+            ("configured zero", 0.0, 25.0, 0.0),
+            ("configured minimum", 0.01, 25.0, 0.01),
+            ("hardware below one step", 25.0, 0.005, 0.0),
+        )
+        for reason, configured, rated, expected in cases:
+            with self.subTest(reason=reason):
+                optimizer, prior, _, writes = self._tick_with_late_demand_window(
+                    "on", ess_discharge_limit_kw=configured, ess_rated_discharge_kw=rated,
+                )
+                self.assertEqual([0.01], writes)
+                self.assertIs(prior, optimizer._last_decision)
+                self.assertFalse(optimizer._import_topup_ledger.permission_known)
+                cfg = optimizer.cfg
+                self.assertEqual(
+                    [(cfg.ess_max_discharging_limit, expected)],
+                    [(entity, value) for action, entity, value in optimizer.ha.calls
+                     if action == "set_number" and entity in {
+                         cfg.ess_max_discharging_limit, cfg.pv_max_power_limit,
+                     }],
+                )
 
     def test_current_off_permits_normal_import_and_commits_permission(self) -> None:
         optimizer, prior, target, writes = self._tick_with_late_demand_window("off")
@@ -541,6 +572,8 @@ class Phase1TariffTelemetryTrustCharacterizationTests(Haos49CharacterizationCase
         self.assertTrue(optimizer._import_topup_ledger.import_active)
         self.assertEqual("", optimizer._last_cycle_error)
         authority = optimizer.cfg
+        self.assertIn(("set_number", authority.ess_max_discharging_limit, 0.01), optimizer.ha.calls)
+        self.assertIn(("set_number", authority.pv_max_power_limit, 0.1), optimizer.ha.calls)
         self.assertIn(
             [authority.sigenergy_mode_select, authority.ha_control_switch, authority.demand_window_sensor],
             optimizer.ha.bulk_state_calls,

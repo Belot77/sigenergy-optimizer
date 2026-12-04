@@ -861,7 +861,7 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
             (MODE_MAX_SELF, 0.0, 0.0, 25.0),
         )
 
-    def _assert_pending_transition_preserves_pv_safety_owner(
+    def _assert_pending_transition_respects_pv_owner(
         self, *, standby: bool,
     ) -> None:
         ha = RecordingHA(settle_numbers=False, settle_selects=False)
@@ -876,7 +876,7 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
         optimizer._tz = timezone.utc
         cfg = optimizer.cfg
         self._supply_current_authority(optimizer, ha, datetime.now(timezone.utc))
-        expected_pv_limit = 2.0 if standby else 0.1
+        expected_pv_limit = 2.0 if standby else cfg.pv_max_power_normal
         msc_call = ("select_option", cfg.ems_mode_select, MODE_MAX_SELF)
         close_call = ("set_number", cfg.grid_export_limit, 0.01)
         phases = (
@@ -916,7 +916,7 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
                     current_import_limit=10.0,
                     current_ess_charge_limit=0.01,
                     current_ess_discharge_limit=25.0,
-                    current_pv_max_power_limit=25.0,
+                    current_pv_max_power_limit=25.0 if standby else 0.1,
                 )
                 ha._record_state_value(cfg.grid_export_limit, export_limit)
                 ha._record_state_value(cfg.ems_mode_select, ems)
@@ -944,10 +944,11 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
                 self.assertFalse(result.succeeded)
                 self.assertFalse(result.fallback_attempted)
                 self.assertTrue(decision.trace_gates.get("msc_transition_pending"))
-                self.assertIn(
-                    ("set_number", cfg.pv_max_power_limit, expected_pv_limit),
-                    cycle_calls,
-                )
+                pv_writes = [
+                    value for method, entity_id, value in cycle_calls
+                    if method == "set_number" and entity_id == cfg.pv_max_power_limit
+                ]
+                self.assertEqual([expected_pv_limit] if standby else [], pv_writes)
                 self.assertIn(("set_number", cfg.grid_import_limit, 0.01), cycle_calls)
                 self.assertIn(
                     ("set_number", cfg.ess_max_discharging_limit, 0.01),
@@ -972,12 +973,12 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
                 optimizer._last_decision = decision
 
     def test_pending_msc_transition_preserves_standby_pv_restriction(self) -> None:
-        self._assert_pending_transition_preserves_pv_safety_owner(standby=True)
+        self._assert_pending_transition_respects_pv_owner(standby=True)
 
-    def test_pending_msc_transition_preserves_negative_price_pv_restriction(self) -> None:
-        self._assert_pending_transition_preserves_pv_safety_owner(standby=False)
+    def test_pending_msc_transition_defers_house_supply_restore_during_demand(self) -> None:
+        self._assert_pending_transition_respects_pv_owner(standby=False)
 
-    def test_pending_transition_pv_restriction_survives_export_failure_and_fallback(self) -> None:
+    def test_pending_transition_export_failure_restores_house_supply_after_fallback_proof(self) -> None:
         for raises in (False, True):
             with self.subTest(export_close_raises=raises):
                 class FailedFirstExportHA(RecordingHA):
@@ -995,6 +996,7 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
                             # physical closure report, separate from acceptance.
                             moment[0] += timedelta(milliseconds=1)
                             self._record_state_value(self.export_entity, 0.01)
+                            closure_report_call_count.append(len(self.calls))
                             self.closure_report_pending = False
                         return await super().bulk_states(entity_ids)
 
@@ -1011,6 +1013,7 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
                 optimizer = self.optimizer(ha)
                 cfg = optimizer.cfg
                 ha.export_entity = cfg.grid_export_limit
+                closure_report_call_count = []
                 state = self._ordinary_state(
                     60.0,
                     current_price=-0.10,
@@ -1020,11 +1023,11 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
                     demand_window_observed=True,
                     current_ems_mode=MODE_CMD_DISCHARGE_PV,
                     current_export_limit=12.0,
-                    current_pv_max_power_limit=25.0,
+                    current_pv_max_power_limit=0.1,
                 )
                 decision = self.decide(optimizer, state, self.FIXED_AFTERNOON)
                 self.assertEqual(MODE_MAX_SELF, decision.ems_mode)
-                self.assertEqual(0.1, decision.pv_max_power_limit)
+                self.assertEqual(cfg.pv_max_power_normal, decision.pv_max_power_limit)
 
                 with later_msc_report_clock(ha, self.FIXED_AFTERNOON) as moment:
                     self._supply_current_authority(optimizer, ha, moment[0])
@@ -1037,18 +1040,18 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
                     value for method, entity_id, value in ha.calls
                     if method == "set_number" and entity_id == cfg.pv_max_power_limit
                 ]
-                self.assertEqual([0.1, 0.1], pv_calls)
-                self.assertLess(
-                    ha.calls.index(("set_number", cfg.pv_max_power_limit, 0.1)),
-                    ha.calls.index(("select_option", cfg.ems_mode_select, MODE_MAX_SELF)),
-                )
+                self.assertEqual([cfg.pv_max_power_normal], pv_calls)
+                self.assertTrue(closure_report_call_count)
+                restore = ha.calls.index(("set_number", cfg.pv_max_power_limit, cfg.pv_max_power_normal))
+                self.assertGreaterEqual(restore, closure_report_call_count[0])
+                self.assertGreater(restore, ha.calls.index(("select_option", cfg.ems_mode_select, MODE_MAX_SELF)))
                 self.assertIn(("set_number", cfg.grid_import_limit, 0.01), ha.calls)
                 self.assertFalse(any(
                     method == "set_number" and entity_id == cfg.grid_export_limit and value > 0.011
                     for method, entity_id, value in ha.calls
                 ))
 
-    def test_settled_transition_discharge_failure_preserves_pv_safety_in_fallback(self) -> None:
+    def test_settled_transition_discharge_failure_applies_fallback_house_supply_rules(self) -> None:
         async def run(standby, fallback_settles, charge_restricted):
             ha = ClockedRecordingHA()
             moment = [self.FIXED_AFTERNOON.replace(tzinfo=timezone.utc)]
@@ -1076,7 +1079,7 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
             )
             optimizer._tz = timezone.utc
             cfg = optimizer.cfg
-            expected_pv_limit = 2.0 if standby else 0.1
+            expected_pv_limit = 2.0 if standby else cfg.pv_max_power_normal
             self._supply_current_authority(optimizer, ha, moment[0])
             failure_injected = False
             closure_report_pending = True
@@ -1113,6 +1116,9 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
             for second in range(3):
                 when = self.FIXED_AFTERNOON + timedelta(seconds=second)
                 ems = MODE_MAX_SELF if second == 2 else MODE_CMD_DISCHARGE_PV
+                current_pv_limit = 0.1
+                if standby:
+                    current_pv_limit = 25.0 if second == 0 else expected_pv_limit
                 state = self._ordinary_state(
                     60.0,
                     when=when,
@@ -1133,7 +1139,7 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
                     current_ems_mode=ems,
                     current_export_limit=12.0 if second == 0 else 0.01,
                     current_import_limit=0.01,
-                    current_pv_max_power_limit=25.0 if second == 0 else expected_pv_limit,
+                    current_pv_max_power_limit=current_pv_limit,
                 )
                 moment[0] = when.replace(tzinfo=timezone.utc)
                 with patch("app.optimizer.datetime", ObservedDateTime):
@@ -1157,12 +1163,17 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
                 cycle_calls = ha.calls[call_start:]
                 cycle_events = ha.events[event_start:]
                 self.assertFalse(result.succeeded)
+                pv_calls = [
+                    value for method, entity_id, value in cycle_calls
+                    if method == "set_number" and entity_id == cfg.pv_max_power_limit
+                ]
                 if second < 2:
                     self.assertFalse(result.fallback_attempted)
                     self.assertEqual(
                         second == 1,
                         ("select_option", cfg.ems_mode_select, MODE_MAX_SELF) in cycle_calls,
                     )
+                    self.assertEqual([expected_pv_limit] if standby else [], pv_calls)
                 else:
                     self.assertTrue(failure_injected)
                     self.assertTrue(result.fallback_attempted)
@@ -1178,17 +1189,26 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
                             self.assertTrue(all(value <= limit for value in ess_calls), ess_calls)
                             if fallback_settles:
                                 self.assertEqual(limit, ha.state_values[entity])
-                    pv_calls = [
+                    self.assertEqual([expected_pv_limit] if standby or fallback_settles else [], pv_calls)
+                    if standby:
+                        self.assertLess(
+                            cycle_events.index(("set_number", cfg.pv_max_power_limit, expected_pv_limit)),
+                            cycle_events.index(("bulk_states", cfg.ems_mode_select, None)),
+                        )
+                    if pv_calls:
+                        self.assertEqual(expected_pv_limit, ha.state_values[cfg.pv_max_power_limit])
+                    ess_discharge_writes = [
                         value for method, entity_id, value in cycle_calls
-                        if method == "set_number" and entity_id == cfg.pv_max_power_limit
+                        if method == "set_number" and entity_id == cfg.ess_max_discharging_limit
                     ]
-                    self.assertTrue(pv_calls)
-                    self.assertTrue(all(value <= expected_pv_limit for value in pv_calls), pv_calls)
-                    self.assertLess(
-                        cycle_events.index(("set_number", cfg.pv_max_power_limit, expected_pv_limit)),
-                        cycle_events.index(("bulk_states", cfg.ems_mode_select, None)),
-                    )
-                    self.assertEqual(expected_pv_limit, ha.state_values[cfg.pv_max_power_limit])
+                    expected_ess_writes = [decision.ess_discharge_limit, 0.01]
+                    if fallback_settles:
+                        expected_ess_writes.append(decision.ess_discharge_limit)
+                    self.assertEqual(expected_ess_writes, ess_discharge_writes)
+                self.assertFalse(any(
+                    method == "set_number" and entity_id == cfg.grid_import_limit and value > 0.011
+                    for method, entity_id, value in cycle_calls
+                ))
                 self.assertFalse(any(
                     method == "set_number" and entity_id == cfg.grid_export_limit and value > 0.011
                     for method, entity_id, value in cycle_calls
@@ -1387,7 +1407,8 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
         # Exercise actual reader provenance instead of a hand-built live flag.
         # These explicit fake reports retain the original actuator scenario.
         for entity, value in (
-            (cfg.grid_import_limit, 0.01), (cfg.pv_max_power_limit, 25.0),
+            (cfg.grid_import_limit, 0.01),
+            (cfg.pv_max_power_limit, 0.1 if owner == "negative" else 25.0),
             (cfg.ess_max_charging_limit, 25.0), (cfg.ess_max_discharging_limit, 25.0),
             (cfg.ess_rated_charge_power_sensor, 25.0), (cfg.ess_rated_discharge_power_sensor, 25.0),
             (cfg.battery_soc_sensor, 95.7), (cfg.rated_capacity_sensor, 30.0),
@@ -1400,7 +1421,7 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
         ):
             if entity:
                 report(entity, value, second)
-        pv_limit = 2.0 if owner == "standby" else 0.1 if owner == "negative" else 25.0
+        pv_limit = 2.0 if owner == "standby" else cfg.pv_max_power_normal
         decision = Decision(
             ems_mode=MODE_CMD_DISCHARGE_PV if discharge else MODE_MAX_SELF,
             export_limit=12.0 if discharge else 0.0 if owner else 25.0,
@@ -1510,7 +1531,7 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
             with self.subTest(restart_phase=restart_phase):
                 asyncio.run(run(restart_phase))
 
-    def test_live_transition_preserves_independent_pv_and_demand_window_owners(self):
+    def test_live_transition_preserves_standby_and_restores_house_supply_after_proof(self):
         async def run(owner):
             ha = LiveTransitionHA()
             optimizer = self._live_transition_optimizer(ha)
@@ -1527,12 +1548,14 @@ class MscBaselineOverlayContractTests(Haos49CharacterizationCase):
                     self._assert_live_transition_restrictive(optimizer, result, calls, msc=msc, close=close)
                 else:
                     self.assertTrue(result.succeeded, result.error)
-                limit = 2.0 if owner == "standby" else 0.1
-                self.assertIn(("set_number", optimizer.cfg.pv_max_power_limit, limit), calls)
+                limit = 2.0 if owner == "standby" else optimizer.cfg.pv_max_power_normal
+                pv_writes = [
+                    value for method, entity_id, value in calls
+                    if method == "set_number" and entity_id == optimizer.cfg.pv_max_power_limit
+                ]
+                self.assertEqual([limit] if owner == "standby" or second == 4 else [], pv_writes)
                 for method, entity_id, value in calls:
                     if method == "set_number":
-                        if entity_id == optimizer.cfg.pv_max_power_limit:
-                            self.assertLessEqual(value, limit)
                         if entity_id in {optimizer.cfg.grid_import_limit, optimizer.cfg.grid_export_limit}:
                             self.assertLessEqual(value, 0.011)
         for owner in ("standby", "negative"):

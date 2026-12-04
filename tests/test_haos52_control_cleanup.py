@@ -255,6 +255,7 @@ class Haos52ControlCleanupTests(unittest.TestCase):
         state = SolarState(
             current_price=-0.20,
             price_is_negative=True,
+            demand_window_observed=True,
             load_kw=1.0,
         )
 

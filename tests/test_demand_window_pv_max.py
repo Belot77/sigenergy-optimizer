@@ -7,7 +7,7 @@ from datetime import datetime
 
 from app.config import Settings
 from app.models import SolarState
-from app.optimizer import MODE_MAX_SELF, SigEnergyOptimizer
+from app.optimizer import MODE_CMD_CHARGE_GRID, MODE_MAX_SELF, SigEnergyOptimizer
 
 
 class _DummyHA:
@@ -141,6 +141,70 @@ class DemandWindowPVMaxTests(unittest.TestCase):
             optimizer.cfg.pv_max_power_normal,
             decision.trace_values.get("desired_pv_max_limit_kw"),
         )
+
+    def test_negative_price_keeps_house_supply_when_demand_window_blocks_import(self) -> None:
+        for active, observed in ((True, True), (False, False), (True, False), (False, True)):
+            with self.subTest(active=active, observed=observed):
+                optimizer = self._optimizer(ess_discharge_limit_value=24.0)
+                # Replay the metered load after the price-driven caps took effect.
+                state = self._state(
+                    datetime.now().timestamp(),
+                    demand_window_active=active,
+                    demand_window_observed=observed,
+                    near_sunset=True,
+                    current_price=-1.03739,
+                    current_price_cents=-103.739,
+                    pv_kw=0.0,
+                    load_kw=4.404,
+                    grid_import_power_kw=4.483,
+                    current_import_limit=0.01,
+                    current_pv_max_power_limit=0.1,
+                    current_ess_discharge_limit=0.01,
+                )
+
+                decision = optimizer._decide(state)
+
+                self.assertTrue(decision.trace_gates["price_is_negative"])
+                self.assertEqual(0.0, decision.export_limit)
+                if active or not observed:
+                    self.assertTrue(decision.trace_gates["demand_window_import_blocked"])
+                    self.assertEqual(0.0, decision.import_limit)
+                    self.assertEqual(MODE_MAX_SELF, decision.ems_mode)
+                    self.assertEqual(25.0, decision.pv_max_power_limit)
+                    self.assertEqual(24.0, decision.ess_discharge_limit)
+                else:
+                    self.assertFalse(decision.trace_gates["demand_window_import_blocked"])
+                    self.assertGreater(decision.import_limit, 0.01)
+                    self.assertEqual(MODE_CMD_CHARGE_GRID, decision.ems_mode)
+                    self.assertEqual(0.1, decision.pv_max_power_limit)
+                    self.assertEqual(0.01, decision.ess_discharge_limit)
+
+    def test_negative_price_house_supply_keeps_configured_and_hardware_bounds(self) -> None:
+        for configured_discharge, hardware_discharge, configured_pv, expected_discharge in (
+            (24.0, 6.0, 25.0, 6.0),
+            (0.0, 25.0, 0.0, 0.0),
+        ):
+            with self.subTest(configured_discharge=configured_discharge):
+                optimizer = self._optimizer(
+                    ess_discharge_limit_value=configured_discharge,
+                    pv_max_power_normal=configured_pv,
+                )
+                state = self._state(
+                    datetime.now().timestamp(),
+                    demand_window_active=True,
+                    near_sunset=True,
+                    current_price=-1.03739,
+                    current_price_cents=-103.739,
+                    ess_max_discharge_kw=hardware_discharge,
+                )
+
+                decision = optimizer._decide(state)
+
+                self.assertEqual(0.0, decision.import_limit)
+                self.assertEqual(0.0, decision.export_limit)
+                self.assertEqual(MODE_MAX_SELF, decision.ems_mode)
+                self.assertEqual(configured_pv, decision.pv_max_power_limit)
+                self.assertEqual(expected_discharge, decision.ess_discharge_limit)
 
     def test_demand_window_does_not_override_standby_holdoff_pv_cap(self) -> None:
         now_ts = datetime.now().timestamp()

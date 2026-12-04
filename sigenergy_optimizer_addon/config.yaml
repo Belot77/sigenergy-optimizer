@@ -1,5 +1,5 @@
 name: SigEnergy Optimizer
-version: "2.3.105-haos116"
+version: "2.3.106-haos117"
 slug: sigenergy_optimizer
 description: Event-driven SigEnergy optimizer for Home Assistant OS
 author: Belot77

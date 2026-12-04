@@ -1,5 +1,21 @@
 # SigEnergy Optimizer AI Handover
 
+## Release 2.3.106-haos117
+
+Home Assistant is running `2.3.105-haos116`. Installation and live acceptance of `2.3.106-haos117` are pending.
+
+### Demand Window house supply
+
+On 4 December 2026, the installed `2.3.105-haos116` recorded grid draw during negative import-price intervals around 18:05–18:10 and 18:15–18:20 AEDT, and again from 18:30:37 through the trace end at 18:32:27. The tariff was −$1.037/kWh, Demand Window was ON, the optimizer's import target was 0 kW and Home Assistant reported the 0.01 kW closed limit. The price rule lowered PV MAX from 25 to 0.10 kW and maximum battery discharge from 24 to 0.01 kW. Metered import peaked at 5.648 kW at 18:09:59. When that interval cleared, the 25 and 24 kW limits returned and metered import fell to 0.017 kW at 18:10:12, then to 0 kW at 18:10:16 with 5.568 kW of house load.
+
+`.117` requires the configured Home Assistant Demand Window sensor to report trusted, current OFF before the existing negative import-price PV and discharge caps can apply. Demand Window ON and untrusted evidence keep the import block. Existing PV and battery limits for house supply, independent restrictions, and Manual, Force, Remote EMS and fallback protections still govern. If the final positive import-write check vetoes the write, the application fails, withholds the price-only caps from the stale decision and uses the existing restrictive path. A cap already in effect may remain temporarily while the optimizer waits for a fresh decision and verified authority.
+
+- **Monitor-only.** Compare the Demand Window sensor, actual import tariff, and physical PV, battery, house and grid power on a common timeline. Check requested and HA-reported limits alongside those readings.
+- **Dry-run.** Replay trusted ON, untrusted Demand Window evidence and trusted OFF at the same negative tariff. Verify closed import and normal bounded house-serving limits in the first two cases. Verify the existing negative-price caps in the OFF case. Simulate an OFF-to-ON or untrusted change at final dispatch and check that the rejected cycle withholds the stale caps and any positive recovery writes.
+- **Live Automated.** After installation, capture a naturally occurring negative tariff with Demand Window ON. Confirm an import target of 0 kW and the closed HA readback, absence of the price-only PV/discharge caps, and PV or battery supply when available. Use the meter to verify the grid response. Await this live acceptance before marking the fix proven.
+
+Rollback is a scoped revert before release or a pre-update add-on backup or immutable `.116` release after installation. A `.116` rollback returns the behavior observed above. [Control contract](CONTROL_CONTRACT.md#house-supply-when-demand-window-blocks-import) · [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116)
+
 ## Release 2.3.105-haos116
 
 The simulated suite for the Solar Bypass fix passed 1,937 tests and 1,926 subtests. Three Windows filesystem tests were skipped. Live acceptance is pending. Roll back using the pre-update add-on backup or the immutable `2.3.104-haos115` release, source commit `9d6af0e2012abcdf8ddef45ef6b386e338382e20` and OCI index `sha256:a1471a200b50c52e20edd62121fdfa496ac95a2dc013bbb8c1b55c8f221f61a2`. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116) · [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115)
