@@ -164,7 +164,7 @@ _POWER_LIMIT_MAX_KW = 100.0
 # timestamp jitter; keep derived-flow coherence equally narrow and independent
 # of the much wider per-sensor freshness window.
 _DERIVED_POWER_FLOW_MAX_SKEW_SECONDS = 5.0
-_RUNTIME_SIGNATURE = "2.3.105-haos116"
+_RUNTIME_SIGNATURE = "2.3.106-haos117"
 _SOLAR_HANDOFF_HA_TIMEOUT_SECONDS = 3.0
 _MSC_EXPORT_PENDING_REASON = (
     "Waiting for confirmation of export closure and Maximum Self Consumption."
@@ -8573,10 +8573,8 @@ class SigEnergyOptimizer:
         # Independent PV safety ownership survives transition completion and
         # every application failure, including fallback before PV application.
         restrictive_pv_max_kw = None
-        pv_safety_owner = bool(
-            d.standby_holdoff_active
-            or (s.price_is_negative and s.current_price <= cfg.import_threshold_low)
-        )
+        negative_price_curtailment_active = self._negative_price_curtailment_active(s)
+        pv_safety_owner = d.standby_holdoff_active or negative_price_curtailment_active
         if (
             pv_safety_owner and math.isfinite(d.pv_max_power_limit)
             and 0.0 <= d.pv_max_power_limit < normal_pv_max_kw
@@ -9049,17 +9047,32 @@ class SigEnergyOptimizer:
 
         async def _independent_restrictions() -> list[str]:
             requests = [("grid import safety close", cfg.grid_import_limit, 0.01)]
+            ess_discharge_limit = d.ess_discharge_limit
+            pv_max_limit = restrictive_pv_max_kw
+            if normal_import_blocked_at_dispatch and negative_price_curtailment_active:
+                # The late veto supersedes the snapshot's economic curtailment.
+                # Only independently restrictive values can be written this cycle.
+                ess_discharge_limit = self._desired_ess_discharge_limit(
+                    s,
+                    d.standby_holdoff_active,
+                    d.export_intent == BATTERY_EXPORT
+                    and d.trace_values.get("battery_export_owner") == "positive_fit_override",
+                    d.evening_export_boost_active,
+                    allow_negative_price_curtailment=False,
+                )
+                if not d.standby_holdoff_active:
+                    pv_max_limit = None
             if (
                 cfg.ess_max_charging_limit and d.ess_charge_limit <= 0.011
                 and d.trace_values.get("ess_charge_limit_owner") != "solar_surplus"
             ):
                 requests.append(("ESS charge safety restriction", cfg.ess_max_charging_limit,
                                  max(0.0, d.ess_charge_limit)))
-            if cfg.ess_max_discharging_limit and d.ess_discharge_limit <= 0.011:
+            if cfg.ess_max_discharging_limit and ess_discharge_limit <= 0.011:
                 requests.append(("ESS discharge safety restriction", cfg.ess_max_discharging_limit,
-                                 max(0.0, d.ess_discharge_limit)))
-            if restrictive_pv_max_kw is not None:
-                requests.append(("PV MAX safety restriction", cfg.pv_max_power_limit, restrictive_pv_max_kw))
+                                 max(0.0, ess_discharge_limit)))
+            if pv_max_limit is not None:
+                requests.append(("PV MAX safety restriction", cfg.pv_max_power_limit, pv_max_limit))
             failures = []
             for label, entity, value in requests:
                 try:
@@ -13422,6 +13435,14 @@ class SigEnergyOptimizer:
                 return min(cfg.target_battery_charge, cfg.cap_total_import)
         return 0.0
 
+    def _negative_price_curtailment_active(self, s: SolarState) -> bool:
+        return (
+            s.demand_window_observed
+            and not s.demand_window_active
+            and s.price_is_negative
+            and s.current_price <= self.cfg.import_threshold_low
+        )
+
     def _desired_pv_max_power(self, s: SolarState, standby_holdoff: bool,
                                morning_dump: bool, morning_slow_charge: bool,
                                desired_export: float) -> float:
@@ -13429,7 +13450,7 @@ class SigEnergyOptimizer:
         cover_load = min(s.load_kw * 1.2, cfg.pv_max_power_normal)
         cover_load = max(round(cover_load, 0), 0.1)
 
-        if s.price_is_negative and s.current_price <= cfg.import_threshold_low:
+        if self._negative_price_curtailment_active(s):
             return 0.1
         if standby_holdoff and desired_export == 0:
             return max(cover_load, 0.1)
@@ -13465,7 +13486,8 @@ class SigEnergyOptimizer:
 
     def _desired_ess_discharge_limit(self, s: SolarState, standby_holdoff: bool,
                                       positive_fit_owns_live_battery_export: bool,
-                                      evening_boost: bool) -> float:
+                                      evening_boost: bool, *,
+                                      allow_negative_price_curtailment: bool = True) -> float:
         cfg = self.cfg
         _, hw_discharge = self.get_power_caps_kw(s)
         normal_request = max(0.0, float(cfg.ess_discharge_limit_value))
@@ -13473,7 +13495,7 @@ class SigEnergyOptimizer:
             normal_request,
             hw_discharge,
         )
-        if s.price_is_negative and s.current_price <= cfg.import_threshold_low:
+        if allow_negative_price_curtailment and self._negative_price_curtailment_active(s):
             return self._bound_ess_request_kw(0.01, hw_discharge)
         if positive_fit_owns_live_battery_export and s.battery_soc <= cfg.battery_export_min_soc_low:
             if evening_boost and s.battery_soc >= cfg.evening_aggressive_floor:

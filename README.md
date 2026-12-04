@@ -1,5 +1,9 @@
 # SigEnergy Optimizer for Home Assistant OS
 
+## Release 2.3.106-haos117
+
+This release applies the negative-import-price PV and battery discharge caps only with a verified current Demand Window OFF. When Demand Window blocks import, PV and the battery can still serve the house within the existing limits. [Live incident and verification](docs/AI_HANDOVER.md#demand-window-house-supply)
+
 ## Release 2.3.105-haos116
 
 Solar Bypass keeps its qualified PV-only export target when a competing Solar Override resolves to zero. A positive Solar Override target retains its existing priority. [Handover](docs/AI_HANDOVER.md#solar-bypass-and-a-closed-solar-override-target) · [Release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116)

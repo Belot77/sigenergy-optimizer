@@ -1,8 +1,12 @@
 # Roadmap
 
-## Current release 2.3.105-haos116
+## Demand Window house supply in 2.3.106-haos117
 
-After installing `.116`, capture a natural daylight Solar Bypass refill-budget recovery during a Medium feed-in tariff. Compare the selected export policy and the requested and HA-reported export limits. Verify actual export with meter readings. [Publication receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116) · [Live verification](CURRENT_STATE.md#published-release-and-live-verification)
+After installing `.117`, capture a natural negative import tariff while Demand Window is ON. Compare the requested and HA-reported import, PV and battery discharge limits with the measured grid, PV, battery and house power. Confirm the import target stays closed and that PV and battery power remain available to serve the house under the existing limits. [Incident and acceptance checks](AI_HANDOVER.md#demand-window-house-supply)
+
+## Solar Bypass from 2.3.105-haos116
+
+Capture a natural daylight Solar Bypass refill-budget recovery during a Medium feed-in tariff. Compare the selected export policy and the requested and HA-reported export limits. Verify actual export with meter readings. [Publication receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116) · [Live verification](CURRENT_STATE.md#published-release-and-live-verification)
 
 Compare the Medium export summary with Power Status and check the reported import limit across a natural Demand Window change. The first-cycle deadline boundary was verified in simulation. Inspect a naturally occurring live fallback when available.
 
