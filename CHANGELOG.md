@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.3.105-haos116
 
 - Keep qualified, positive Solar Bypass export selected when a competing Solar Override resolves to a closed target.
 

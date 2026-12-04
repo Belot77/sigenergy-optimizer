@@ -1,5 +1,9 @@
 # SigEnergy Optimizer for Home Assistant OS
 
+## Release 2.3.105-haos116
+
+Solar Bypass keeps its qualified PV-only export target when a competing Solar Override resolves to zero. A positive Solar Override target retains its existing priority. [Handover](docs/AI_HANDOVER.md#solar-bypass-and-a-closed-solar-override-target) · [Release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116)
+
 ## Release 2.3.104-haos115
 
 The Control Summary identifies active Medium-tier battery export. The optimizer also checks Demand Window before positive automatic import-limit writes and enforces the first-cycle fallback deadline at dispatch. [Handover](docs/AI_HANDOVER.md) · [Release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115)

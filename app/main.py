@@ -218,7 +218,7 @@ def create_app() -> FastAPI:
     allowed_origins = _parse_csv_list(settings.cors_allowed_origins)
     app = FastAPI(
         title="SigEnergy Optimizer",
-        version="2.3.104-haos115",
+        version="2.3.105-haos116",
         lifespan=lifespan,
     )
     app.add_middleware(

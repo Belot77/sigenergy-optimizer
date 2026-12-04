@@ -2,7 +2,9 @@
 
 ## Published release and live verification
 
-`2.3.104-haos115` corrects the Control Summary for active Medium-tier export and closes two timing gaps in automatic import and fallback recovery. The combined suite passed 1,936 tests and 1,926 subtests with simulated Home Assistant. Three Windows filesystem tests were skipped. Confirm installation and live readbacks separately. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115) · [Handover](AI_HANDOVER.md)
+`2.3.105-haos116` preserves a qualified Solar Bypass PV-only target when Solar Override would select zero. The simulated suite passed 1,937 tests and 1,926 subtests. Three Windows filesystem tests were skipped. Installation and live acceptance are pending. Verify the decision and meter response at a natural daylight refill-budget recovery during a Medium feed-in tariff. Use the immutable `.115` release or pre-update add-on backup for rollback. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116) · [Handover](AI_HANDOVER.md#release-23105-haos116)
+
+The latest observed Home Assistant version is `2.3.104-haos115`, confirmed by the 4 December 08:12 AEDT startup log at commit `9d6af0e2012abcdf8ddef45ef6b386e338382e20` and 3,985 decisions in the exported trace. Live checks remain open for the Medium export summary, Demand Window write guard and first-cycle fallback recovery deadline. [Previous release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115)
 
 The 3 December 2026 Decision Trace confirms `.114` running in Home Assistant. Its compact preview and on-demand full JSON are available in the Logs tab. On 26 November at 18:42:14 AEDT, `.113` recovered the previously verified 18:33:47 Solcast poll across a clean Optimizer restart and preserved the original expiry bound. [Previous release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.103-haos114) · [Restart control contract](CONTROL_CONTRACT.md#clean-optimizer-restart)
 
