@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Keep qualified, positive Solar Bypass export selected when a competing Solar Override resolves to a closed target.
+
 ## 2.3.104-haos115
 
 - Recheck Demand Window immediately before a positive automatic grid-import limit write. If current OFF cannot be verified, request the existing restrictive close where authority permits and leave the original import decision uncommitted.
