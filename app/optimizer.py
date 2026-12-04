@@ -5992,22 +5992,31 @@ class SigEnergyOptimizer:
                 or evening_export_boost_active
             )
         )
+        pv_only_branch_policy_deferred_reason = "inactive: no competing policy owner"
         if pv_only_branch_policy_deferred:
-            (
-                desired_export_limit,
-                desired_export_source,
-                export_tier_limit,
-            ) = choose_export_limit(
+            competing_limit, competing_source, competing_tier_limit = choose_export_limit(
                 surplus_bypass_for_policy=False,
                 morning_slow_for_policy=morning_slow_charge_active,
                 battery_full_safeguard_for_arbitration=battery_full_safeguard_block,
             )
-            pv_only_branch_policy_deferred_reason = (
-                "Solar Surplus Bypass PV-only ceiling deferred to independently "
-                f"selected policy source {desired_export_source}."
-            )
-        else:
-            pv_only_branch_policy_deferred_reason = "inactive: no competing policy owner"
+            # A closed legacy Override cannot displace a qualified PV-only ceiling.
+            if (
+                initial_desired_export_source == "solar_surplus_pv_high"
+                and desired_export_limit > 0.01
+                and export_solar_override
+                and not evening_export_boost_active
+                and competing_limit <= 0.01
+            ):
+                pv_only_branch_policy_deferred = False
+                pv_only_branch_policy_deferred_reason = "inactive: competing Solar Override target is closed"
+            else:
+                desired_export_limit = competing_limit
+                desired_export_source = competing_source
+                export_tier_limit = competing_tier_limit
+                pv_only_branch_policy_deferred_reason = (
+                    "Solar Surplus Bypass PV-only ceiling deferred to independently "
+                    f"selected policy source {desired_export_source}."
+                )
         export_value_gate_vetoed = False
         measured_pv_surplus_kw = control_measured_pv_surplus_kw
         export_value_gate_pv_surplus_initiated_active = False

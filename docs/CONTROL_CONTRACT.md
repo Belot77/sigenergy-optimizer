@@ -523,6 +523,8 @@ This distinction creates only `MSC_SURPLUS_CEILING`. It never creates `BATTERY_E
 - Manual and Force remain operator-owned; Solar continuation cannot survive as active control ownership through them.
 - Positive-FiT deliberate battery export remains separate. Solar itself never authorizes battery discharge.
 
+When legacy Solar Override competes with an already qualified, positive Solar Bypass target, evaluate the competing bounded target before deferring. A closed competing target leaves Solar Bypass selected as a PV-only MSC surplus ceiling. The existing refill, re-entry, authority, MSC and settlement checks still govern the request. Evening Boost retains its separate selection path.
+
 ### Diagnostics
 
 `solar_surplus_policy_active` identifies final Solar policy ownership after arbitration. Operator diagnostics also expose the fail reason, aggregate budget evidence, detailed timing evidence, measured surplus and active threshold, and Solar safety factor. Policy-active status and an open ceiling do not prove physical inverter or grid export settlement.

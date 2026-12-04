@@ -192,6 +192,32 @@ class SolarNormalChargeCyclingCharacterizationTests(SolarDynamicChargeFixture):
         self.assertGreater(pending.trace_values["solar_raw_exportable_energy_kwh"], 0.0)
         self._assert_pv_only_without_import(decisions)
 
+    def test_medium_price_keeps_qualified_solar_reentry_when_override_is_closed(self):
+        decisions = self._sequence(
+            [1.969, 2.399] + [1.536] * 7,
+            per_step={
+                index: {"feedin_price": 0.31, "feedin_price_cents": 31.0}
+                for index in range(2, 9)
+            },
+            optimizer_overrides={"export_threshold_medium": 0.30, "max_battery_soc": 50.0},
+        )
+
+        self.assertTrue(decisions[0].solar_surplus_policy_active)
+        self.assertEqual("energy_budget_not_positive", decisions[1].trace_values["solar_surplus_fail_reason"])
+        for decision in decisions[1:7]:
+            self.assertEqual(0.0, decision.export_limit)
+            self._assert_normal_charge(decision)
+
+        for decision in decisions[7:]:
+            self.assertTrue(decision.trace_gates["export_solar_override"])
+            self.assertFalse(decision.trace_gates["pv_only_branch_policy_deferred"])
+            self.assertEqual("solar_surplus_pv_high", decision.trace_values["desired_export_source"])
+            self.assertTrue(decision.solar_surplus_policy_active)
+            self.assertEqual(MSC_SURPLUS_CEILING, decision.export_intent)
+            self.assertEqual(25.0, decision.export_limit)
+            self.assertTrue(decision.requires_verified_msc_before_export)
+        self._assert_pv_only_without_import(decisions)
+
     def test_short_load_spike_is_projected_across_remaining_daylight(self):
         active, spike, pending = self._sequence([1.969, 2.399, 1.969])
 
