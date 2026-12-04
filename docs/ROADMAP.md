@@ -1,8 +1,10 @@
 # Roadmap
 
-## Current release 2.3.104-haos115
+## Current release 2.3.105-haos116
 
-After installation, compare the Medium export summary with Power Status and check the reported import limit across a natural Demand Window change. The first-cycle deadline boundary was verified in simulation. Inspect a naturally occurring live fallback when available. [Publication receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115) · [Live verification](CURRENT_STATE.md#published-release-and-live-verification)
+After installing `.116`, capture a natural daylight Solar Bypass refill-budget recovery during a Medium feed-in tariff. Compare the selected export policy and the requested and HA-reported export limits. Verify actual export with meter readings. [Publication receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116) · [Live verification](CURRENT_STATE.md#published-release-and-live-verification)
+
+Compare the Medium export summary with Power Status and check the reported import limit across a natural Demand Window change. The first-cycle deadline boundary was verified in simulation. Inspect a naturally occurring live fallback when available.
 
 Confirm that the Decision Trace preview opens promptly in Home Assistant and that **Copy Trace JSON** returns all selected rows.
 

@@ -1,14 +1,18 @@
 # SigEnergy Optimizer AI Handover
 
-## Solar Bypass and a closed Solar Override target
+## Release 2.3.105-haos116
 
-The 4 December 2026 `.115` trace showed Solar Bypass closing when higher load made the refill budget negative. At 13:26:43 and 13:27:19 AEDT the budget passed again and Solar Bypass qualified. At 30.88¢/kWh, the legacy Solar Override flag then displaced the positive PV-only target. The competing path selected zero below its 90% target and reset Bypass qualification. The local candidate retains the qualified Bypass target in that case. A bounded positive competing target keeps its existing priority.
+The simulated suite for the Solar Bypass fix passed 1,937 tests and 1,926 subtests. Three Windows filesystem tests were skipped. Live acceptance is pending. Roll back using the pre-update add-on backup or the immutable `2.3.104-haos115` release, source commit `9d6af0e2012abcdf8ddef45ef6b386e338382e20` and OCI index `sha256:a1471a200b50c52e20edd62121fdfa496ac95a2dc013bbb8c1b55c8f221f61a2`. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116) · [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115)
 
-In a passive trace, compare the initial and final export source, `pv_only_branch_policy_deferred`, and the requested and reported export limits. In simulation, reproduce a budget loss and recovery across the Medium tariff threshold. Compare a closed competitor with a positive one and verify the existing refill, authority and Maximum Self Consumption checks. In live operation after a release, observe a naturally occurring daylight load recovery during a Medium tariff and compare later HA and meter readings. Withhold the local candidate or use a scoped revert for rollback. [Control contract](CONTROL_CONTRACT.md#ownership-interactions)
+### Solar Bypass and a closed Solar Override target
+
+The 4 December 2026 `.115` trace showed Solar Bypass closing when higher load made the refill budget negative. At 13:26:43 and 13:27:19 AEDT the budget passed again and Solar Bypass qualified. At 30.88¢/kWh, the legacy Solar Override flag then displaced the positive PV-only target. The competing path selected zero below its 90% target and reset Bypass qualification. `.116` retains the qualified Bypass target in that case. A bounded positive competing target keeps its existing priority.
+
+After installing `.116`, capture a naturally occurring daylight refill-budget recovery during a Medium feed-in tariff. Compare the initial and final export source, `pv_only_branch_policy_deferred`, and the requested and HA-reported export limits. Check the meter separately for actual grid export. The simulated cases compare a closed competitor with a positive one under the existing refill, authority and Maximum Self Consumption checks. [Control contract](CONTROL_CONTRACT.md#ownership-interactions)
 
 ## Release 2.3.104-haos115
 
-This release contains three separately reviewable commits. The simulated suite passed 1,936 tests and 1,926 subtests. Three Windows filesystem tests were skipped. Home Assistant installation and physical acceptance are pending. The immutable `.114` release or a pre-update add-on backup provides rollback. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115)
+This release contains three separately reviewable commits. The simulated suite passed 1,936 tests and 1,926 subtests. Three Windows filesystem tests were skipped. The 4 December 08:12 AEDT startup log and 3,985 decisions in the exported trace confirm `.115` was running in Home Assistant. The specific live checks for those changes remain open. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115)
 
 ### Demand Window at automatic import dispatch
 
