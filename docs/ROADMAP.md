@@ -1,8 +1,12 @@
 # Roadmap
 
+## PV curtailment diagnostics in 2.3.107-haos118
+
+After manually installing `.118`, verify the runtime and check the existing PV cap and surplus fields in a 24 Hour Trace that includes post-install decisions. The offline suite and parity checks cover the extraction. Check rare live scenarios as they occur during routine monitoring while approved refactors proceed. [Release verification and rollback](AI_HANDOVER.md#release-23107-haos118)
+
 ## Demand Window house supply in 2.3.106-haos117
 
-After installing `.117`, capture a natural negative import tariff while Demand Window is ON. Compare the requested and HA-reported import, PV and battery discharge limits with the measured grid, PV, battery and house power. Confirm the import target stays closed and that PV and battery power remain available to serve the house under the existing limits. [Incident and acceptance checks](AI_HANDOVER.md#demand-window-house-supply)
+`.117` installation is confirmed. Live verification is pending a naturally occurring negative import tariff while Demand Window is ON. Compare the requested and HA-reported import, PV and battery discharge limits with the measured grid, PV, battery and house power. Confirm the import target stays closed and that PV and battery power remain available to serve the house under the existing limits. [Incident and acceptance checks](AI_HANDOVER.md#demand-window-house-supply)
 
 ## Solar Bypass from 2.3.105-haos116
 

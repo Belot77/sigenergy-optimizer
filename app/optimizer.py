@@ -51,6 +51,7 @@ from .models import (
 )
 from .state_store import StateStore
 from .storage_worker import StorageWorker, StorageUnavailable
+from .pv_curtailment_diagnostics import diagnose_pv_curtailment
 from .solar_charge_planning import plan_solar_charge
 from .solar_provider_handoff import SolarProviderHandoff, evidence_digest
 from .solar_reentry import SOLAR_REENTRY_MAX_REPORT_GAP_SECONDS, SolarReentryGuard
@@ -164,7 +165,7 @@ _POWER_LIMIT_MAX_KW = 100.0
 # timestamp jitter; keep derived-flow coherence equally narrow and independent
 # of the much wider per-sensor freshness window.
 _DERIVED_POWER_FLOW_MAX_SKEW_SECONDS = 5.0
-_RUNTIME_SIGNATURE = "2.3.106-haos117"
+_RUNTIME_SIGNATURE = "2.3.107-haos118"
 _SOLAR_HANDOFF_HA_TIMEOUT_SECONDS = 3.0
 _MSC_EXPORT_PENDING_REASON = (
     "Waiting for confirmation of export closure and Maximum Self Consumption."
@@ -7155,51 +7156,15 @@ class SigEnergyOptimizer:
         )
         d.pv_max_power_limit = desired_pv_max
 
-        # ---- Visibility-only PV cap/curtailment diagnostics ---------
-        # Diagnostic signals only. These fields must not influence live control.
-        normal_pv_max_limit_kw = max(float(cfg.pv_max_power_normal or 0.0), 0.0)
-        current_pv_max_limit_kw = float(
-            s.current_pv_max_power_limit
-            if s.current_pv_max_power_limit is not None
-            else normal_pv_max_limit_kw
+        pv_diagnostics = diagnose_pv_curtailment(
+            configured_pv_max_kw=cfg.pv_max_power_normal,
+            observed_pv_max_kw=s.current_pv_max_power_limit,
+            requested_pv_max_kw=desired_pv_max,
+            measured_surplus_kw=pv_surplus_actual,
+            estimated_surplus_kw=pv_surplus,
+            standby_holdoff_active=standby_holdoff_active,
+            min_grid_transfer_kw=cfg.min_grid_transfer_kw,
         )
-        desired_pv_max_limit_kw = float(desired_pv_max)
-        measured_pv_surplus_kw = max(float(pv_surplus_actual), 0.0)
-        estimated_pv_surplus_kw = max(float(pv_surplus), 0.0)
-        hidden_pv_surplus_kw = max(estimated_pv_surplus_kw - measured_pv_surplus_kw, 0.0)
-
-        pv_cap_active = False
-        pv_cap_reason = "none"
-        if standby_holdoff_active:
-            pv_cap_active = True
-            pv_cap_reason = "standby_holdoff_active"
-        elif current_pv_max_limit_kw + 0.05 < normal_pv_max_limit_kw:
-            pv_cap_active = True
-            pv_cap_reason = "current_pv_max_below_normal"
-        elif desired_pv_max_limit_kw + 0.05 < normal_pv_max_limit_kw:
-            pv_cap_active = True
-            pv_cap_reason = "desired_pv_max_below_normal"
-
-        hidden_pv_possible = bool(
-            hidden_pv_surplus_kw >= 0.2
-            and estimated_pv_surplus_kw >= cfg.min_grid_transfer_kw
-            and pv_cap_active
-        )
-        pv_surplus_trusted_for_export = bool(measured_pv_surplus_kw >= cfg.min_grid_transfer_kw)
-        if hidden_pv_possible:
-            curtailment_diagnostic_reason = (
-                "Possible hidden PV: estimated surplus exceeds measured surplus while PV may be capped. "
-                "Value Gate uses measured surplus only; estimated hidden PV is diagnostic and does not bypass battery protection."
-            )
-        elif hidden_pv_surplus_kw >= 0.2:
-            curtailment_diagnostic_reason = (
-                "Estimated surplus exceeds measured surplus, but PV cap is not evident. "
-                "Surplus not proven; Value Gate uses measured surplus only."
-            )
-        else:
-            curtailment_diagnostic_reason = (
-                "No possible hidden PV detected. Value Gate uses measured surplus only."
-            )
 
         # ---- ESS charge / discharge limits --------------------------
         provider_authority = self._update_solar_provider(s, now_ts)
@@ -7803,9 +7768,9 @@ class SigEnergyOptimizer:
             "pv_surplus_only_ems_safety_clamp": pv_surplus_only_ems_safety_clamp,
             "pv_only_discharge_ok": pv_only_discharge_ok,
             "pv_only_ems_safe": pv_only_ems_safe,
-            "pv_cap_active": pv_cap_active,
-            "hidden_pv_possible": hidden_pv_possible,
-            "pv_surplus_trusted_for_export": pv_surplus_trusted_for_export,
+            "pv_cap_active": pv_diagnostics.pv_cap_active,
+            "hidden_pv_possible": pv_diagnostics.hidden_pv_possible,
+            "pv_surplus_trusted_for_export": pv_diagnostics.pv_surplus_trusted_for_export,
         }
         d.trace_values = {
             **solar_charge_ceiling_values,
@@ -8028,7 +7993,7 @@ class SigEnergyOptimizer:
             "export_value_gate_fit_cents": export_value_gate_fit_cents,
             "export_value_gate_floor_cents": export_value_gate_floor_cents,
             "export_value_gate_difference_cents": export_value_gate_difference_cents,
-            "export_value_gate_pv_surplus_kw": measured_pv_surplus_kw,
+            "export_value_gate_pv_surplus_kw": pv_diagnostics.measured_pv_surplus_kw,
             "today_import_topup_kwh": today_import_topup_kwh,
             "today_highest_actual_import_price": today_highest_actual_import_price,
             "import_cost_export_floor": import_cost_export_floor,
@@ -8044,14 +8009,14 @@ class SigEnergyOptimizer:
             "ordinary_msc_flow_classification": ordinary_msc_flow_classification,
             "ordinary_msc_meaningful_export_threshold_kw": meaningful_grid_export_threshold_kw,
             "meaningful_export_open_threshold_kw": 0.0,
-            "pv_cap_reason": pv_cap_reason,
-            "current_pv_max_limit_kw": current_pv_max_limit_kw,
-            "desired_pv_max_limit_kw": desired_pv_max_limit_kw,
-            "normal_pv_max_limit_kw": normal_pv_max_limit_kw,
-            "measured_pv_surplus_kw": measured_pv_surplus_kw,
-            "estimated_pv_surplus_kw": estimated_pv_surplus_kw,
-            "hidden_pv_surplus_kw": hidden_pv_surplus_kw,
-            "curtailment_diagnostic_reason": curtailment_diagnostic_reason,
+            "pv_cap_reason": pv_diagnostics.pv_cap_reason,
+            "current_pv_max_limit_kw": pv_diagnostics.current_pv_max_limit_kw,
+            "desired_pv_max_limit_kw": pv_diagnostics.desired_pv_max_limit_kw,
+            "normal_pv_max_limit_kw": pv_diagnostics.normal_pv_max_limit_kw,
+            "measured_pv_surplus_kw": pv_diagnostics.measured_pv_surplus_kw,
+            "estimated_pv_surplus_kw": pv_diagnostics.estimated_pv_surplus_kw,
+            "hidden_pv_surplus_kw": pv_diagnostics.hidden_pv_surplus_kw,
+            "curtailment_diagnostic_reason": pv_diagnostics.curtailment_diagnostic_reason,
             "export_min_soc": export_min_soc,
             "export_tier_limit": export_tier_limit,
             "morning_dump_limit": morning_dump_limit,
