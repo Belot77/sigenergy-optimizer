@@ -16,7 +16,7 @@ assert.notEqual(startup, -1, 'Expected dashboard startup block');
 const script = new Script(state + dashboard.slice(0, startup), { filename: 'templates/index.html' });
 
 const PREVIEW = './api/decision_trace/preview';
-const COPY_500 = './api/decision_trace?limit=500&as_array=true';
+const RECENT_500 = './api/decision_trace?limit=500&as_array=true';
 const LOGS_500 = './api/logs?n=500';
 
 function summaryRow(index, overrides = {}) {
@@ -39,13 +39,23 @@ function preview(rows) {
   return { ok: true, json: async () => ({ rows }) };
 }
 
+function traceResponse(blob, readBody = async () => blob) {
+  return {
+    ok: true,
+    headers: new Headers({ 'Content-Type': blob.type }),
+    blob: readBody,
+    text: async () => assert.fail('Recent downloads should preserve raw bytes'),
+    json: async () => assert.fail('Recent downloads should preserve raw bytes'),
+  };
+}
+
 function deferred() {
   let resolve;
   const pending = new Promise(resolvePromise => { resolve = resolvePromise; });
   return { pending, resolve };
 }
 
-function openDashboard(handleRequest, { clipboard = true, clipboardRejects = false, allowLegacyCopy = () => true } = {}) {
+function openDashboard(handleRequest, { clickDownload = () => {} } = {}) {
   const elements = new Map(Object.entries({
     logContent: { innerHTML: 'Original view' },
     logMeta: { textContent: '' },
@@ -54,11 +64,13 @@ function openDashboard(handleRequest, { clipboard = true, clipboardRejects = fal
     uiApiKey: { value: '', addEventListener() {} },
   }));
   const requests = [];
-  const writes = [];
+  const downloads = [];
   const timers = new Map();
-  const fields = new Set();
-  let selected;
+  const links = new Set();
+  const objects = new Map();
+  const revoked = [];
   let nextTimer = 0;
+  let nextUrl = 0;
 
   function getElementById(id) {
     if (!elements.has(id)) {
@@ -72,43 +84,47 @@ function openDashboard(handleRequest, { clipboard = true, clipboardRejects = fal
       getElementById,
       querySelectorAll: () => [],
       createElement(tag) {
-        assert.equal(tag, 'textarea');
+        assert.equal(tag, 'a');
         return {
-          value: '', style: {},
-          setAttribute() {},
-          select() { selected = this; },
-          remove() { fields.delete(this); },
+          style: {},
+          click() {
+            assert.ok(links.has(this), 'The download link should be attached');
+            assert.ok(objects.has(this.href), 'The Blob URL should still be available');
+            clickDownload();
+            downloads.push({ href: this.href, filename: this.download });
+          },
+          remove() { links.delete(this); },
         };
       },
       body: {
-        appendChild(element) { fields.add(element); return element; },
-        removeChild(element) { fields.delete(element); return element; },
+        appendChild(element) { links.add(element); return element; },
+        removeChild(element) { links.delete(element); return element; },
       },
-      execCommand(command) {
-        assert.equal(command, 'copy');
-        assert.ok(fields.has(selected));
-        if (!allowLegacyCopy()) return false;
-        writes.push(selected.value);
-        return true;
-      },
+      execCommand() { assert.fail('Recent downloads should leave the clipboard alone'); },
     },
     window: { location: { href: 'http://test.invalid/', protocol: 'http:' } },
     fetch: async (url, options) => {
       requests.push({ url, options });
       return handleRequest(url, options);
     },
-    navigator: clipboard ? { clipboard: {
-      async writeText(value) {
-        if (clipboardRejects) throw new Error('Clipboard permission denied');
-        writes.push(value);
-      },
-    } } : {},
+    navigator: { clipboard: { writeText() { assert.fail('Recent downloads should leave the clipboard alone'); } } },
     sessionStorage: { getItem: () => 'test-api-key' },
     AbortController,
-    URL,
-    setTimeout(callback) {
+    Blob,
+    URL: class extends URL {
+      static createObjectURL(blob) {
+        const url = `blob:http://test.invalid/trace-${++nextUrl}`;
+        objects.set(url, blob);
+        return url;
+      }
+      static revokeObjectURL(url) {
+        assert.ok(objects.delete(url), 'Each object URL should be revoked once');
+        revoked.push(url);
+      }
+    },
+    setTimeout(callback, delay) {
       const id = ++nextTimer;
-      timers.set(id, callback);
+      timers.set(id, { callback, delay });
       return id;
     },
     clearTimeout(id) { timers.delete(id); },
@@ -117,10 +133,11 @@ function openDashboard(handleRequest, { clipboard = true, clipboardRejects = fal
   script.runInNewContext(context);
 
   return {
-    context, elements, requests, writes, timers, fields,
-    expireNextRequest() {
+    context, elements, requests, downloads, timers, links, objects, revoked,
+    expireNextRequest(expectedDelay) {
       assert.equal(timers.size, 1);
-      const [id, callback] = timers.entries().next().value;
+      const [id, { callback, delay }] = timers.entries().next().value;
+      assert.equal(delay, expectedDelay);
       timers.delete(id);
       callback();
     },
@@ -153,55 +170,75 @@ test('Decision Trace opens a bounded summary and shows the latest Solcast status
   assert.equal(ui.timers.size, 0);
 });
 
-test('Copy Trace JSON requests all 500 original decisions only when clicked and never renders them', async () => {
+test('Recent download saves the original 500-row Blob without rendering it', async () => {
   const payload = 'large raw diagnostic '.repeat(500);
   const trace = JSON.stringify(Array.from({ length: 500 }, (_, index) => ({
     index,
     values: { all_evidence: payload },
     application: { error: index === 499 ? 'last record retained' : null },
   })));
+  const blob = new Blob([trace], { type: 'application/json' });
   const pending = deferred();
   const ui = openDashboard((url) => {
-    assert.equal(url, COPY_500);
+    assert.equal(url, RECENT_500);
     return pending.pending;
   });
-  const button = { disabled: false, textContent: 'Copy Trace JSON', focus() {} };
+  const button = { disabled: false };
+  ui.elements.get('logLineLimit').value = '';
 
   assert.equal(ui.requests.length, 0);
-  const copying = ui.context.copyDecisionTrace(button);
+  const downloading = ui.context.downloadRecentTrace(button);
   assert.equal(button.disabled, true);
-  pending.resolve({
-    ok: true,
-    text: async () => trace,
-    json: async () => assert.fail('Full trace should be copied as raw response text'),
-  });
-  await copying;
+  assert.match(ui.text(), /prepar|loading|download/i);
+  pending.resolve(traceResponse(blob));
+  await downloading;
 
-  assert.deepEqual(ui.requests.map(({ url }) => url), [COPY_500]);
+  assert.deepEqual(ui.requests.map(({ url }) => url), [RECENT_500]);
   assert.equal(ui.requests[0].options.headers['x-api-key'], 'test-api-key');
-  assert.equal(ui.writes.length, 1);
-  assert.equal(ui.writes[0], trace);
-  const copied = JSON.parse(ui.writes[0]);
-  assert.equal(copied.length, 500);
-  assert.equal(copied[499].application.error, 'last record retained');
+  assert.equal(ui.requests[0].options.cache, 'no-store');
+  assert.equal(ui.downloads.length, 1);
+  const [{ href, filename }] = ui.downloads;
+  assert.match(filename, /^sigenergy_decision_trace_recent_\d{8}T\d{6}Z\.json$/);
+  assert.equal(ui.objects.get(href), blob);
+  assert.equal(ui.links.size, 0);
+  assert.equal(ui.revoked.length, 0);
   assert.equal(ui.elements.get('logContent').innerHTML, 'Original view');
   assert.equal(button.disabled, false);
-  assert.equal(ui.timers.size, 0);
+  ui.expireNextRequest(1000);
+  assert.deepEqual(ui.revoked, [href]);
+  assert.equal(ui.objects.size, 0);
 });
 
-test('Copy Trace JSON falls back to an offscreen textarea when browser clipboard rejects', async () => {
-  const trace = '[{"values":{"detail":"keep exact bytes"}}]';
+test('Recent download captures the selected maximum when clicked', async () => {
+  const body = deferred();
   const ui = openDashboard((url) => {
-    assert.equal(url, COPY_500);
-    return { ok: true, text: async () => trace };
-  }, { clipboardRejects: true });
-  const button = { disabled: false, textContent: 'Copy Trace JSON', focus() {} };
+    assert.equal(url, './api/decision_trace?limit=2000&as_array=true');
+    return body.pending;
+  });
+  const button = { disabled: false };
+  const select = ui.elements.get('logLineLimit');
+  select.value = '2000';
+  const downloading = ui.context.downloadRecentTrace(button);
+  select.value = '200';
+  body.resolve(traceResponse(new Blob(['[{}]'], { type: 'application/json' })));
+  await downloading;
 
-  await ui.context.copyDecisionTrace(button);
+  assert.equal(ui.requests.length, 1);
+  assert.equal(ui.downloads.length, 1);
+  assert.equal(button.disabled, false);
+  ui.expireNextRequest(1000);
+});
 
-  assert.deepEqual(ui.writes, [trace]);
-  assert.equal(ui.fields.size, 0);
-  assert.equal(ui.elements.get('logContent').innerHTML, 'Original view');
+test('An empty recent trace reports that no decisions have been recorded', async () => {
+  const ui = openDashboard(() => traceResponse(new Blob(['[]'], { type: 'application/json' })));
+  const button = { disabled: false };
+
+  await ui.context.downloadRecentTrace(button);
+
+  assert.match(ui.text(), /No decisions recorded yet/);
+  assert.equal(ui.downloads.length, 0);
+  assert.equal(ui.objects.size, 0);
+  assert.equal(ui.timers.size, 0);
   assert.equal(button.disabled, false);
 });
 
@@ -237,7 +274,7 @@ test('A stalled preview times out and can be reopened', async () => {
   });
 
   const stalled = ui.context.loadDecisionTrace();
-  ui.expireNextRequest();
+  ui.expireNextRequest(10000);
   await stalled;
   assert.match(ui.text(), /timed out|timeout/i);
   assert.equal(ui.timers.size, 0);
@@ -248,68 +285,115 @@ test('A stalled preview times out and can be reopened', async () => {
 });
 
 
-test('A stalled copy body times out, restores the control, and allows a retry', async () => {
-  const trace = '[{"values":"complete"}]';
+test('A stalled recent download body times out and allows a retry', async () => {
+  const blob = new Blob(['[{"values":"complete"}]'], { type: 'application/json' });
   const bodyStarted = deferred();
   let first = true;
   const ui = openDashboard((url, { signal }) => {
-    assert.equal(url, COPY_500);
-    if (!first) return { ok: true, text: async () => trace };
+    assert.equal(url, RECENT_500);
+    if (!first) return traceResponse(blob);
     first = false;
-    return {
-      ok: true,
-      text: () => new Promise((resolve, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-        bodyStarted.resolve();
-      }),
-    };
+    return traceResponse(blob, () => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      bodyStarted.resolve();
+    }));
   });
-  const button = { disabled: false, textContent: 'Copy Trace JSON', focus() {} };
+  const button = { disabled: false };
 
-  const copying = ui.context.copyDecisionTrace(button);
+  const downloading = ui.context.downloadRecentTrace(button);
   await bodyStarted.pending;
   assert.equal(button.disabled, true);
-  ui.expireNextRequest();
-  await copying;
+  ui.expireNextRequest(30000);
+  await downloading;
 
   assert.match(ui.text(), /timed out|timeout/i);
   assert.equal(button.disabled, false);
-  assert.equal(ui.writes.length, 0);
+  assert.equal(ui.downloads.length, 0);
+  assert.equal(ui.objects.size, 0);
   assert.equal(ui.elements.get('logContent').innerHTML, 'Original view');
 
-  await ui.context.copyDecisionTrace(button);
+  await ui.context.downloadRecentTrace(button);
 
-  assert.deepEqual(ui.writes, [trace]);
+  assert.deepEqual(ui.requests.map(({ url }) => url), [RECENT_500, RECENT_500]);
+  assert.equal(ui.downloads.length, 1);
+  assert.equal(ui.objects.get(ui.downloads[0].href), blob);
   assert.equal(button.disabled, false);
-  assert.equal(ui.timers.size, 0);
+  ui.expireNextRequest(1000);
 });
 
-
-test('A second click copies the prepared trace without another request', async () => {
-  const trace = JSON.stringify(Array.from({ length: 500 }, (_, index) => ({
-    index,
-    values: { detail: 'original diagnostic ' + index },
-  })));
-  let permitLegacyCopy = false;
+test('Recent download reports auth errors and refuses a non-JSON ingress response', async () => {
+  const denied = {
+    ok: false,
+    status: 401,
+    statusText: 'Unauthorized',
+    json: async () => ({ detail: 'Invalid API key' }),
+  };
+  const html = new Blob(['<html>Sign in</html>'], { type: 'text/html' });
+  let nonJsonRead = false;
+  let first = true;
   const ui = openDashboard((url) => {
-    assert.equal(url, COPY_500);
-    return { ok: true, text: async () => trace };
-  }, { clipboard: false, allowLegacyCopy: () => permitLegacyCopy });
-  const button = { disabled: false, textContent: 'Copy Trace JSON', focus() {} };
+    assert.equal(url, RECENT_500);
+    if (first) {
+      first = false;
+      return denied;
+    }
+    return traceResponse(html, async () => {
+      nonJsonRead = true;
+      return html;
+    });
+  });
+  const button = { disabled: false };
 
-  await ui.context.copyDecisionTrace(button);
-  assert.equal(ui.writes.length, 0);
+  await ui.context.downloadRecentTrace(button);
+  assert.match(ui.text(), /Invalid API key/);
   assert.equal(button.disabled, false);
-  assert.match(ui.text(), /click.*again|copy.*again|copy.*ready/i);
 
-  permitLegacyCopy = true;
-  const retry = ui.context.copyDecisionTrace(button);
-  assert.deepEqual(ui.writes, [trace], 'The legacy copy runs in the second click before any await');
-  await retry;
-
-  assert.deepEqual(ui.requests.map(({ url }) => url), [COPY_500]);
-  assert.equal(JSON.parse(ui.writes[0]).length, 500);
-  assert.equal(ui.fields.size, 0);
+  await ui.context.downloadRecentTrace(button);
+  assert.match(ui.text(), /JSON/);
+  assert.equal(nonJsonRead, false);
+  assert.equal(ui.downloads.length, 0);
+  assert.equal(ui.objects.size, 0);
+  assert.equal(ui.timers.size, 0);
   assert.equal(button.disabled, false);
-  assert.equal(ui.elements.get('logContent').innerHTML, 'Original view');
+});
+
+test('A failed download click still removes the link and schedules cleanup', async () => {
+  const blob = new Blob(['[{}]'], { type: 'application/json' });
+  const ui = openDashboard(() => traceResponse(blob), {
+    clickDownload() { throw new Error('Download blocked'); },
+  });
+  const button = { disabled: false };
+
+  await ui.context.downloadRecentTrace(button);
+
+  assert.match(ui.text(), /Download blocked/);
+  assert.equal(ui.downloads.length, 0);
+  assert.equal(ui.links.size, 0);
+  assert.equal(ui.objects.size, 1);
+  assert.equal(button.disabled, false);
+  ui.expireNextRequest(1000);
+  assert.equal(ui.objects.size, 0);
+  assert.equal(ui.revoked.length, 1);
+});
+
+test('Recent download completion preserves newer ordinary log status', async () => {
+  const pending = deferred();
+  const ui = openDashboard((url) => {
+    if (url === RECENT_500) return pending.pending;
+    assert.equal(url, LOGS_500);
+    return { ok: true, text: async () => 'INFO ordinary optimizer log' };
+  });
+  const button = { disabled: false };
+
+  const downloading = ui.context.downloadRecentTrace(button);
+  await ui.context.loadLogs();
+  const ordinaryStatus = ui.elements.get('logMeta').textContent;
+  pending.resolve(traceResponse(new Blob(['[{}]'], { type: 'application/json' })));
+  await downloading;
+
+  assert.equal(ui.elements.get('logMeta').textContent, ordinaryStatus);
+  assert.match(ui.elements.get('logContent').innerHTML, /ordinary optimizer log/);
+  assert.equal(ui.downloads.length, 1);
+  assert.equal(button.disabled, false);
+  ui.expireNextRequest(1000);
 });

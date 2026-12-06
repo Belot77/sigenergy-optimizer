@@ -56,6 +56,7 @@ from .solar_charge_planning import plan_solar_charge
 from .solar_provider_handoff import SolarProviderHandoff, evidence_digest
 from .solar_reentry import SOLAR_REENTRY_MAX_REPORT_GAP_SECONDS, SolarReentryGuard
 from .solar_surplus_budget import (
+    _piecewise_refill_timing_budget,
     _solar_surplus_energy_budget,
     _solar_surplus_finite_number,
     _solar_surplus_timing_budget,
@@ -165,7 +166,7 @@ _POWER_LIMIT_MAX_KW = 100.0
 # timestamp jitter; keep derived-flow coherence equally narrow and independent
 # of the much wider per-sensor freshness window.
 _DERIVED_POWER_FLOW_MAX_SKEW_SECONDS = 5.0
-_RUNTIME_SIGNATURE = "2.3.107-haos118"
+_RUNTIME_SIGNATURE = "2.3.108-haos119"
 _SOLAR_HANDOFF_HA_TIMEOUT_SECONDS = 3.0
 _MSC_EXPORT_PENDING_REASON = (
     "Waiting for confirmation of export closure and Maximum Self Consumption."
@@ -209,120 +210,6 @@ class _MorningSlowPhysicalReliefState:
     readback_high_water_ts: Optional[float] = None
     feedback_ts: Optional[tuple[float, ...]] = None
     target_kw: Optional[float] = None
-
-
-def _piecewise_refill_timing_budget(
-    detailed_periods: list[tuple[float, float]],
-    *,
-    forecast_period_hours: float,
-    window_start_ts: float,
-    refill_deadline_ts: float,
-    slow_charge_end_ts: float,
-    base_load_kw: float,
-    slow_charge_capability_kw: float,
-    normal_charge_capability_kw: float,
-    fill_need_kwh: float,
-    safety_factor: float,
-) -> dict[str, float | bool]:
-    """Calculate safe refill opportunity across slow and normal charge phases."""
-    period_hours = _solar_surplus_finite_number(
-        "forecast_period_hours",
-        forecast_period_hours,
-    )
-    start_ts = _solar_surplus_finite_number("window_start_ts", window_start_ts)
-    deadline_ts = _solar_surplus_finite_number(
-        "refill_deadline_ts",
-        refill_deadline_ts,
-    )
-    slow_end_ts = _solar_surplus_finite_number(
-        "slow_charge_end_ts",
-        slow_charge_end_ts,
-    )
-    load_kw = _solar_surplus_finite_number("base_load_kw", base_load_kw)
-    slow_cap_kw = _solar_surplus_finite_number(
-        "slow_charge_capability_kw",
-        slow_charge_capability_kw,
-    )
-    normal_cap_kw = _solar_surplus_finite_number(
-        "normal_charge_capability_kw",
-        normal_charge_capability_kw,
-    )
-    fill_kwh = _solar_surplus_finite_number("fill_need_kwh", fill_need_kwh)
-    factor = _solar_surplus_finite_number("safety_factor", safety_factor)
-
-    if period_hours <= 0.0:
-        raise ValueError("forecast_period_hours must be greater than zero")
-    if deadline_ts <= start_ts:
-        raise ValueError("refill_deadline_ts must be greater than window_start_ts")
-    if load_kw < 0.0:
-        raise ValueError("base_load_kw must be non-negative")
-    if slow_cap_kw < 0.0:
-        raise ValueError("slow_charge_capability_kw must be non-negative")
-    if normal_cap_kw <= 0.0:
-        raise ValueError("normal_charge_capability_kw must be greater than zero")
-    if fill_kwh < 0.0:
-        raise ValueError("fill_need_kwh must be non-negative")
-    if factor < 1.0:
-        raise ValueError("safety_factor must be greater than or equal to 1.0")
-
-    period_seconds = period_hours * 3600.0
-    slow_phase_end_ts = min(max(slow_end_ts, start_ts), deadline_ts)
-    slow_opportunity_kwh = 0.0
-    normal_opportunity_kwh = 0.0
-
-    for period in detailed_periods:
-        if not isinstance(period, (tuple, list)) or len(period) != 2:
-            raise ValueError("detailed periods must contain (start_ts, pv_kw) pairs")
-        period_start_ts = _solar_surplus_finite_number("period_start_ts", period[0])
-        pv_kw = _solar_surplus_finite_number("pv_kw", period[1])
-        if pv_kw < 0.0:
-            raise ValueError("pv_kw must be non-negative")
-
-        period_end_ts = period_start_ts + period_seconds
-        available_for_battery_kw = max(pv_kw - load_kw, 0.0)
-
-        slow_overlap_seconds = max(
-            0.0,
-            min(period_end_ts, slow_phase_end_ts) - max(period_start_ts, start_ts),
-        )
-        if slow_overlap_seconds > 0.0:
-            slow_opportunity_kwh += (
-                min(available_for_battery_kw, slow_cap_kw)
-                * slow_overlap_seconds
-                / 3600.0
-            )
-
-        normal_overlap_seconds = max(
-            0.0,
-            min(period_end_ts, deadline_ts)
-            - max(period_start_ts, slow_phase_end_ts),
-        )
-        if normal_overlap_seconds > 0.0:
-            normal_opportunity_kwh += (
-                min(available_for_battery_kw, normal_cap_kw)
-                * normal_overlap_seconds
-                / 3600.0
-            )
-
-    timed_opportunity_kwh = slow_opportunity_kwh + normal_opportunity_kwh
-    safe_opportunity_kwh = timed_opportunity_kwh / factor
-    calculated = (
-        slow_opportunity_kwh,
-        normal_opportunity_kwh,
-        timed_opportunity_kwh,
-        safe_opportunity_kwh,
-    )
-    if not all(math.isfinite(value) for value in calculated):
-        raise ValueError("piecewise refill opportunity must remain finite")
-
-    return {
-        "fill_need_kwh": fill_kwh,
-        "slow_charge_opportunity_kwh": slow_opportunity_kwh,
-        "normal_charge_opportunity_kwh": normal_opportunity_kwh,
-        "timed_charge_opportunity_kwh": timed_opportunity_kwh,
-        "safe_timed_charge_opportunity_kwh": safe_opportunity_kwh,
-        "timing_passed": safe_opportunity_kwh >= fill_kwh,
-    }
 
 
 class _DesiredExportLimit(float):

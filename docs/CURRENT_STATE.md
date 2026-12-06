@@ -2,7 +2,9 @@
 
 ## Published release and live verification
 
-`2.3.107-haos118` packages the PV curtailment diagnostics extraction with the existing Decision Trace controls and energy-control behavior. The offline suite passed 1,940 tests and 1,935 subtests, with three Windows filesystem tests skipped. The latest confirmed installation is `.117`. Manual installation of `.118` is pending. [Parity results and rollback](AI_HANDOVER.md#release-23107-haos118)
+`2.3.108-haos119` packages the recent Decision Trace download and the morning refill timing extraction. Manual installation and saving a recent trace in the actual Home Assistant browser are pending. `.117` remains the latest confirmed installation. [Verification and rollback](AI_HANDOVER.md#release-23108-haos119)
+
+The prior published `2.3.107-haos118` packages the PV curtailment diagnostics extraction with the existing Decision Trace controls and energy-control behavior. The offline suite passed 1,940 tests and 1,935 subtests, with three Windows filesystem tests skipped. Installation has yet to be confirmed. [Parity results and rollback](AI_HANDOVER.md#release-23107-haos118)
 
 `2.3.105-haos116` preserves a qualified Solar Bypass PV-only target when Solar Override would select zero. The simulated suite passed 1,937 tests and 1,926 subtests. Three Windows filesystem tests were skipped. Live acceptance of that change still needs a natural daylight refill-budget recovery during a Medium feed-in tariff. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116) · [Handover](AI_HANDOVER.md#release-23105-haos116)
 

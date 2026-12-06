@@ -1,5 +1,9 @@
 # SigEnergy Optimizer for Home Assistant OS
 
+## Release 2.3.108-haos119
+
+In **Logs**, **Download Recent Trace** saves the selected number of recent decisions as a JSON file. **Decision Trace** still opens the compact preview, and **24 Hour Trace** downloads the persisted history. This release also moves the morning refill timing calculation into the solar budget module and preserves its outputs and control behavior. [Verification and rollback](docs/AI_HANDOVER.md#release-23108-haos119)
+
 ## Release 2.3.107-haos118
 
 This release moves the PV curtailment and possible hidden-PV diagnostics into their own module. It preserves the existing Decision Trace view and downloads, the use of measured PV surplus by Advisory Export Value Gate, and energy-control behavior. [Verification and rollback](docs/AI_HANDOVER.md#release-23107-haos118)

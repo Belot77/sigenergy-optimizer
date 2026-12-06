@@ -1,8 +1,12 @@
 # Roadmap
 
+## Recent Decision Trace download and morning refill timing in 2.3.108-haos119
+
+After manually installing `.119`, confirm the runtime and open **Logs** in Home Assistant. Choose a row count and verify **Download Recent Trace** saves a JSON file with that many decisions when available. Check that the compact preview opens promptly and keep using **24 Hour Trace** for persisted history. Continue monitoring rare live conditions as part of normal operation. [Verification and rollback](AI_HANDOVER.md#release-23108-haos119)
+
 ## PV curtailment diagnostics in 2.3.107-haos118
 
-After manually installing `.118`, verify the runtime and check the existing PV cap and surplus fields in a 24 Hour Trace that includes post-install decisions. The offline suite and parity checks cover the extraction. Check rare live scenarios as they occur during routine monitoring while approved refactors proceed. [Release verification and rollback](AI_HANDOVER.md#release-23107-haos118)
+On `.118` or later, check the existing PV cap and surplus fields in a 24 Hour Trace that includes post-install decisions. The offline suite and parity checks cover the extraction. [Release verification and rollback](AI_HANDOVER.md#release-23107-haos118)
 
 ## Demand Window house supply in 2.3.106-haos117
 
@@ -13,8 +17,6 @@ After manually installing `.118`, verify the runtime and check the existing PV c
 Capture a natural daylight Solar Bypass refill-budget recovery during a Medium feed-in tariff. Compare the selected export policy and the requested and HA-reported export limits. Verify actual export with meter readings. [Publication receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116) · [Live verification](CURRENT_STATE.md#published-release-and-live-verification)
 
 Compare the Medium export summary with Power Status and check the reported import limit across a natural Demand Window change. The first-cycle deadline boundary was verified in simulation. Inspect a naturally occurring live fallback when available.
-
-Confirm that the Decision Trace preview opens promptly in Home Assistant and that **Copy Trace JSON** returns all selected rows.
 
 Observe Solar Bypass budget decisions, the corrected Solar Override summary, ordinary ESS saves, and qualifying Evening Boost sunset behavior during normal use. The operator deferred the proposed Force settlement gate to preserve responsive Force presets.
 
