@@ -820,7 +820,7 @@ html.theme-dark .cfg-help{color:#9fb3cf}
     <button class="hbtn" type="button" onclick="loadLogs()">Refresh Logs</button>
     <button class="hbtn" type="button" onclick="downloadLogs()">Download Logs</button>
     <button class="hbtn" type="button" onclick="loadDecisionTrace()">Decision Trace</button>
-    <button class="hbtn" type="button" onclick="copyDecisionTrace(this)" title="Copy the full JSON for the selected number of recent decisions">Copy Trace JSON</button>
+    <button class="hbtn" type="button" onclick="downloadRecentTrace(this)" title="Download the full JSON for the selected number of recent decisions">Download Recent Trace</button>
     <button class="hbtn" type="button" onclick="download24HourTrace(this)" title="Download persisted decisions; updated every 15 minutes">24 Hour Trace</button>
     <select id="logLineLimit" onchange="loadLogs()" title="Number of recent lines to fetch">
       <option value="200">200 lines</option>
@@ -874,7 +874,6 @@ let entitySearchTimers = {};
 let entityPickerState = {};
 let configPickerGlobalBound = false;
 let logViewGeneration = 0;
-let preparedTraceCopy = null;
 const POLL = 15000;
 const USE_MATE_CHARTS = true;
 const LIVE_POWER_COLORS = ['#1d4ed8','#14b8a6','#f59e0b','#dc2626','#7c3aed'];
@@ -4582,7 +4581,6 @@ async function applyConfigSection(btn, sectionKey) {
 // ------ Logs tab ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 async function loadLogs() {
   const generation = ++logViewGeneration;
-  preparedTraceCopy = null;
   const el = document.getElementById('logContent');
   const metaEl = document.getElementById('logMeta');
   const lineLimit = Number(document.getElementById('logLineLimit')?.value || '500');
@@ -4659,7 +4657,6 @@ function tracePowerLimit(value) {
 
 async function loadDecisionTrace() {
   const generation = ++logViewGeneration;
-  preparedTraceCopy = null;
   const el = document.getElementById('logContent');
   const metaEl = document.getElementById('logMeta');
   if (metaEl) metaEl.textContent = 'Loading decision trace…';
@@ -4701,68 +4698,48 @@ async function loadDecisionTrace() {
   }
 }
 
-async function copyDecisionTrace(btn) {
+async function downloadRecentTrace(btn) {
   const generation = logViewGeneration;
   const metaEl = document.getElementById('logMeta');
   const updateStatus = message => {
     if (metaEl && generation === logViewGeneration) metaEl.textContent = message;
   };
   const limit = Number(document.getElementById('logLineLimit')?.value || '500');
-  const prepared = preparedTraceCopy;
-  preparedTraceCopy = null;
-  let restoreFocus = false;
-  if (btn) btn.disabled = true;
-  updateStatus('Preparing trace JSON…');
+  btn.disabled = true;
+  updateStatus('Preparing recent trace download…');
   try {
-    const retainedText = prepared?.generation === generation && prepared.limit === limit
-      ? prepared.text : null;
-    const text = retainedText ?? (await fetchDecisionTrace(
-      `api/decision_trace?limit=${encodeURIComponent(limit)}&as_array=true`, 30000, response => response.text(),
-    )).trim();
-    if (text === '[]') {
+    const blob = await fetchDecisionTrace(
+      'api/decision_trace?limit=' + encodeURIComponent(limit) + '&as_array=true',
+      30000,
+      response => {
+        const mediaType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+        if (mediaType !== 'application/json') throw new Error('Trace JSON unavailable');
+        return response.blob();
+      },
+    );
+    if (blob.size === 0) throw new Error('Trace JSON unavailable');
+    // The full-trace endpoint returns the empty array as the two bytes [].
+    if (blob.size === 2) {
       updateStatus('No decisions recorded yet');
       return;
     }
-    if (!text.startsWith('[') || !text.endsWith(']')) throw new Error('Trace JSON unavailable');
-
-    let copied = false;
-    if (navigator?.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(text);
-        copied = true;
-      } catch (_) {
-        // Ingress over HTTP can require the browser's legacy copy path.
-      }
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    try {
+      link.href = url;
+      link.download = 'sigenergy_decision_trace_recent_' + stamp + '.json';
+      document.body.appendChild(link);
+      link.click();
+    } finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
-    if (!copied) {
-      const field = document.createElement('textarea');
-      field.value = text;
-      field.readOnly = true;
-      field.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0';
-      document.body.appendChild(field);
-      try {
-        field.select();
-        copied = document.execCommand('copy');
-      } catch (_) {
-        // A delayed fetch can use up the browser's clipboard activation.
-      } finally {
-        field.remove();
-        restoreFocus = true;
-      }
-    }
-    if (!copied && generation === logViewGeneration) {
-      preparedTraceCopy = { generation, limit, text };
-      updateStatus('Trace JSON ready. Select Copy Trace JSON again.');
-      return;
-    }
-    updateStatus(`Decision trace copied to clipboard at ${ts()}`);
+    updateStatus('Starting recent trace download…');
   } catch (error) {
-    updateStatus(`Could not copy trace: ${error.message || String(error)}`);
+    updateStatus('Recent trace download unavailable: ' + (error.message || String(error)));
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      if (restoreFocus && generation === logViewGeneration) btn.focus();
-    }
+    btn.disabled = false;
   }
 }
 
