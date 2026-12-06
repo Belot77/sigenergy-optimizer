@@ -2,9 +2,11 @@
 
 ## Published release and live verification
 
-`2.3.105-haos116` is the latest observed Home Assistant version. It preserves a qualified Solar Bypass PV-only target when Solar Override would select zero. The simulated suite passed 1,937 tests and 1,926 subtests. Three Windows filesystem tests were skipped. Live acceptance of that change still needs a natural daylight refill-budget recovery during a Medium feed-in tariff. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116) · [Handover](AI_HANDOVER.md#release-23105-haos116)
+`2.3.107-haos118` packages the PV curtailment diagnostics extraction with the existing Decision Trace controls and energy-control behavior. The offline suite passed 1,940 tests and 1,935 subtests, with three Windows filesystem tests skipped. The latest confirmed installation is `.117`. Manual installation of `.118` is pending. [Parity results and rollback](AI_HANDOVER.md#release-23107-haos118)
 
-On 4 December 2026 the `.116` trace showed repeated grid import during a negative tariff with Demand Window ON, peaking at 5.648 kW while the price rule lowered PV and battery discharge capability despite a closed import setting. Installation and live acceptance of the house-supply fix in `2.3.106-haos117` are pending. [Incident, verification and rollback](AI_HANDOVER.md#demand-window-house-supply)
+`2.3.105-haos116` preserves a qualified Solar Bypass PV-only target when Solar Override would select zero. The simulated suite passed 1,937 tests and 1,926 subtests. Three Windows filesystem tests were skipped. Live acceptance of that change still needs a natural daylight refill-budget recovery during a Medium feed-in tariff. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116) · [Handover](AI_HANDOVER.md#release-23105-haos116)
+
+On 4 December 2026 the `.116` trace showed repeated grid import during a negative tariff with Demand Window ON, peaking at 5.648 kW while the price rule lowered PV and battery discharge capability despite a closed import setting. The 4 December 19:16:59 AEDT startup log confirms `2.3.106-haos117` is now installed. Live acceptance of the house-supply fix remains open for routine monitoring. [Incident, verification and rollback](AI_HANDOVER.md#demand-window-house-supply)
 
 The 4 December 08:12 AEDT startup log and 3,985 exported decisions previously confirmed `2.3.104-haos115` at commit `9d6af0e2012abcdf8ddef45ef6b386e338382e20`. Live checks remain open for the Medium export summary, Demand Window write guard and first-cycle fallback recovery deadline. [Previous release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115)
 

@@ -1,8 +1,20 @@
 # SigEnergy Optimizer AI Handover
 
+## Release 2.3.107-haos118
+
+`2.3.107-haos118` moves the pure PV cap and possible hidden-PV diagnostics into `app/pv_curtailment_diagnostics.py`. The extraction preserves cap-source precedence, the 0.05 kW cap comparison, the 0.20 kW estimated-surplus gap, the configured minimum transfer threshold, and existing Decision Trace fields and messages. The optimizer still chooses and applies the PV limit. Decision Trace preview, copying and downloads keep their existing controls.
+
+Monitor-only views and dry-run traces report possible hidden PV as advisory evidence. Value Gate still uses measured PV surplus to assess PV-only export. In Automated operation, the extraction preserves eligibility, limits and actuator requests.
+
+The offline suite passed 1,940 tests and 1,935 subtests. Three Windows filesystem tests were skipped. Independent parity checks matched 1,728 simulated decisions and six simulated applications, including ordered Home Assistant writes.
+
+Manual installation in Home Assistant is pending. After installing, verify the runtime signature and check the PV cap and surplus fields in a 24 Hour Trace that includes post-install decisions. Record qualifying live cases during normal operation.
+
+To roll back after installation, restore the pre-update add-on backup or use immutable `2.3.106-haos117`, source `61f2c93f6940510cdf6568b553baff6590a277ff` and OCI index `sha256:239dcafca9f08f9ce012b078cdb6b3d6c868d4ed9b941d44b25f649de6bbb414`. [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.106-haos117)
+
 ## Release 2.3.106-haos117
 
-Home Assistant is running `2.3.105-haos116`. Installation and live acceptance of `2.3.106-haos117` are pending.
+The 4 December 2026 startup log confirms Home Assistant installed `2.3.106-haos117` at 19:16:59 AEDT from source `61f2c93f6940510cdf6568b553baff6590a277ff`. Automated operation was observed at 19:17 AEDT. The Demand Window house-supply check remains pending until a qualifying event occurs in normal operation. Review it during routine monitoring while approved refactors proceed.
 
 ### Demand Window house supply
 
@@ -12,7 +24,7 @@ On 4 December 2026, the installed `2.3.105-haos116` recorded grid draw during ne
 
 - **Monitor-only.** Compare the Demand Window sensor, actual import tariff, and physical PV, battery, house and grid power on a common timeline. Check requested and HA-reported limits alongside those readings.
 - **Dry-run.** Replay trusted ON, untrusted Demand Window evidence and trusted OFF at the same negative tariff. Verify closed import and normal bounded house-serving limits in the first two cases. Verify the existing negative-price caps in the OFF case. Simulate an OFF-to-ON or untrusted change at final dispatch and check that the rejected cycle withholds the stale caps and any positive recovery writes.
-- **Live Automated.** After installation, capture a naturally occurring negative tariff with Demand Window ON. Confirm an import target of 0 kW and the closed HA readback, absence of the price-only PV/discharge caps, and PV or battery supply when available. Use the meter to verify the grid response. Await this live acceptance before marking the fix proven.
+- **Live Automated.** Capture a naturally occurring negative tariff with Demand Window ON. Confirm an import target of 0 kW and the closed HA readback, absence of the price-only PV/discharge caps, and PV or battery supply when available. Use the meter to verify the grid response.
 
 Rollback is a scoped revert before release or a pre-update add-on backup or immutable `.116` release after installation. A `.116` rollback returns the behavior observed above. [Control contract](CONTROL_CONTRACT.md#house-supply-when-demand-window-blocks-import) · [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116)
 

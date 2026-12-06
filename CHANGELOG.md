@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.107-haos118
+
+- Move the PV curtailment and possible hidden-PV calculations into their own module while preserving thresholds, Decision Trace output and controls, and actuator behavior.
+
 ## 2.3.106-haos117
 
 - Keep normal PV and battery discharge capability available to serve the house when Demand Window blocks grid import, subject to existing independent limits. When the final import check rejects a previously approved import request, it also withholds the stale negative-price caps.

@@ -1,5 +1,9 @@
 # SigEnergy Optimizer for Home Assistant OS
 
+## Release 2.3.107-haos118
+
+This release moves the PV curtailment and possible hidden-PV diagnostics into their own module. It preserves the existing Decision Trace view and downloads, the use of measured PV surplus by Advisory Export Value Gate, and energy-control behavior. [Verification and rollback](docs/AI_HANDOVER.md#release-23107-haos118)
+
 ## Release 2.3.106-haos117
 
 This release applies the negative-import-price PV and battery discharge caps only with a verified current Demand Window OFF. When Demand Window blocks import, PV and the battery can still serve the house within the existing limits. [Live incident and verification](docs/AI_HANDOVER.md#demand-window-house-supply)
