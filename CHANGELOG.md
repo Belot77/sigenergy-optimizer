@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.108-haos119
+
+- Replace **Copy Trace JSON** in Logs with **Download Recent Trace**, which saves the selected recent decisions as a JSON file.
+- Move the morning refill timing calculation into the shared solar budget module while preserving its results and the optimizer's control behavior.
+
 ## 2.3.107-haos118
 
 - Move the PV curtailment and possible hidden-PV calculations into their own module while preserving thresholds, Decision Trace output and controls, and actuator behavior.

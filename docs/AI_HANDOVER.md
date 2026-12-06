@@ -1,5 +1,25 @@
 # SigEnergy Optimizer AI Handover
 
+## Release 2.3.108-haos119
+
+Manual installation is pending. The latest confirmed Home Assistant startup is `.117`. The prior published `.118` build has no confirmed installation in the available logs.
+
+### Recent Decision Trace download
+
+**Download Recent Trace** replaces **Copy Trace JSON** in Logs. It saves the selected row count as a JSON file using the existing Decision Trace endpoint and authorization checks. **Decision Trace** still opens the compact preview, and **24 Hour Trace** downloads the persisted history.
+
+The standalone change passed 49 Node dashboard tests and 76 Python trace and UI tests. An isolated Chrome run using a Home Assistant-style ingress URL saved a 500-row, 11.4 MiB fixture byte for byte. After installing `.119`, open Logs in the actual Home Assistant browser, choose a row count, download the recent trace, and verify that the file contains that many decisions when enough are available. Use **24 Hour Trace** for a full history capture.
+
+### Morning refill timing
+
+`_piecewise_refill_timing_budget` moves verbatim into `app/solar_surplus_budget.py`. Slow and normal charging opportunities, the safety factor, and the inclusive refill feasibility comparison stay the same. The optimizer still owns trust and coverage checks, charging limits, deadlines, error handling and control decisions.
+
+The standalone refactor passed 1,940 tests and 1,935 subtests, with three Windows filesystem tests skipped. Independent replay matched 352 full Morning decisions and seven simulated applications, including ordered Home Assistant writes. Keep observing the existing rare scenarios during routine operation as their conditions occur.
+
+### Rollback
+
+Restore the pre-update add-on backup or use immutable `2.3.107-haos118`, source `b7f376ef5fe739e9cae6b607d2a603be19c4a59f` and OCI index `sha256:112b97687b58fe8d0bdaacd18b006209b64e410edbb6ad4e54aaa12d24e01a54`. [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.107-haos118)
+
 ## Release 2.3.107-haos118
 
 `2.3.107-haos118` moves the pure PV cap and possible hidden-PV diagnostics into `app/pv_curtailment_diagnostics.py`. The extraction preserves cap-source precedence, the 0.05 kW cap comparison, the 0.20 kW estimated-surplus gap, the configured minimum transfer threshold, and existing Decision Trace fields and messages. The optimizer still chooses and applies the PV limit. Decision Trace preview, copying and downloads keep their existing controls.
