@@ -1,5 +1,23 @@
 # SigEnergy Optimizer AI Handover
 
+## Release 2.3.109-haos120
+
+Manual installation of `.120` is pending. `.119` is the previous published release and `.117` remains the latest confirmed Home Assistant startup in the available logs.
+
+### Morning minimum PV forecast
+
+In the optimizer dashboard, open **Config → Morning Policies** and find **Morning Minimum PV Forecast (kWh)**. It is shared by Morning Dump and Morning Slow Charge. The default is **0** (off). To run the optional trial, enter **100 kWh** and select **Save Morning Policies**. To end the trial, return the value to **0** and select **Save Morning Policies**. Evening Boost keeps its separately adjustable **Evening Boost Min Tomorrow Forecast kWh**, which defaults to **100 kWh**.
+
+A positive setting requires a trusted full-day forecast for the policy's target local solar day at or above the minimum before either Morning policy can start or start again. The full-day forecast and the existing forecast refill checks serve separate purposes. A later drop or loss of the full-day forecast alone leaves an already-applied Morning policy governed by its existing guards. With the gate enabled, a stop, failed application, preemption or restart requires fresh proof for the next admission. Existing timing, SoC, refill, tariff, priority, authority and hardware protections still apply.
+
+Forecast Today can qualify by a recent Home Assistant report from the current site-local date. Complete detailed forecast periods for the target day can corroborate an older, valid report. A complete series that disagrees with the reported total blocks admission. The optimizer evaluates the gate in its regular cycles.
+
+- **Monitor-only.** In Decision Trace, compare the `morning_*_pv_forecast_floor_*` fields with the configured minimum and Morning ownership.
+- **Dry-run.** Compare enabled snapshots below, at, and above 100 kWh, and unavailable or untrusted evidence. Confirm the threshold admits a qualifying fresh start at equality and that 0 restores the previous eligibility path.
+- **Live Automated.** After installation and enabling the trial, observe a qualifying natural morning. Compare the forecast gate and Morning decision with the Home Assistant limits and measured power. Confirm existing guards still control when a Morning action stops.
+
+To roll back the build, restore the pre-update add-on backup or use immutable `2.3.108-haos119`, source `3d8093ab87e18023b90c5ae01ac851aa278b4893` and OCI index `sha256:2b00141c0bf681540e89ea892c5eaebec08e1dd8e100549d980accefcfdcf5f0`. [Control contract](CONTROL_CONTRACT.md#morning-minimum-pv-forecast) · [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.108-haos119)
+
 ## Release 2.3.108-haos119
 
 Manual installation is pending. The latest confirmed Home Assistant startup is `.117`. The prior published `.118` build has no confirmed installation in the available logs.

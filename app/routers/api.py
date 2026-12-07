@@ -59,6 +59,7 @@ _SOLAR_SURPLUS_STOP_PV_MARGIN_KEY = "solar_surplus_stop_pv_margin"
 _SOLAR_SURPLUS_FORECAST_SAFETY_FACTOR_KEY = "solar_surplus_forecast_safety_factor"
 _SOLAR_SURPLUS_FILL_DEADLINE_MARGIN_KEY = "solar_surplus_fill_deadline_margin_minutes"
 _EVENING_BOOST_MIN_FEEDIN_PRICE_KEY = "evening_boost_min_feedin_price"
+_MORNING_MIN_DAILY_PV_FORECAST_KEY = "morning_min_daily_pv_forecast_kwh"
 _BATTERY_EXPORT_SOC_KEYS = {
     f"battery_export_min_soc_{tier}" for tier in ("low", "medium", "high", "spike")
 }
@@ -184,7 +185,7 @@ def _validate_config_value(cfg: Any, key: str, value: Any) -> str | None:
         and float(value) < 1.0
     ):
         return "must be greater than or equal to 1.0"
-    if key == _SOLAR_SURPLUS_FILL_DEADLINE_MARGIN_KEY and float(value) < 0.0:
+    if key in {_SOLAR_SURPLUS_FILL_DEADLINE_MARGIN_KEY, _MORNING_MIN_DAILY_PV_FORECAST_KEY} and float(value) < 0.0:
         return "must be non-negative"
     if (
         key == _EVENING_BOOST_MIN_FEEDIN_PRICE_KEY
@@ -725,6 +726,7 @@ def _coerce_config_value(cfg: Any, key: str, raw: Any) -> Any:
     if key in {
         _SOLAR_SURPLUS_FORECAST_SAFETY_FACTOR_KEY,
         _SOLAR_SURPLUS_FILL_DEADLINE_MARGIN_KEY,
+        _MORNING_MIN_DAILY_PV_FORECAST_KEY,
     } and isinstance(raw, bool):
         raise ValueError("must be numeric")
     if key in _MORNING_SLOW_PHYSICAL_EXPORT_CONFIG_KEYS and isinstance(raw, bool):

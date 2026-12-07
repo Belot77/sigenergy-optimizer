@@ -3914,6 +3914,9 @@ const _CONFIG_SECTIONS = [
     ['negative_price_forecast_lookahead_hours', 'Negative Price Forecast Lookahead Hours', 'number', '1'],
     ['standby_holdoff_end_time', 'Standby Holdoff End Time', 'text'],
   ]},
+  { key:'morning_policies', title:'Morning Policies', fields:[
+    ['morning_min_daily_pv_forecast_kwh', 'Morning Minimum PV Forecast (kWh)', 'number', '0.1'],
+  ]},
   { key:'morning_slow_charge', title:'Morning Slow Charge', fields:[
     ['morning_slow_charge_enabled', 'Morning Slow Charge Enabled', 'bool'],
     ['morning_slow_charge_until', 'Morning Slow Charge Until', 'text'],
@@ -4034,6 +4037,7 @@ function configFieldHelp(key, label, type) {
     evening_boost_min_tomorrow_forecast_kwh: 'Affects: hard minimum tomorrow solar forecast required before Evening Boost can activate at all. Lower -> boost becomes available on weaker forecast days. Higher -> boost only activates on very strong solar days.',
     forecast_safety_charging: 'Affects: forecast feasibility checks for charging-side automation (morning dump and morning slow-charge logic). Lower -> easier to pass refill checks. Higher -> more conservative, features trigger less often.',
     forecast_safety_export: 'Affects: export forecast guards that protect battery for later needs. Lower -> export/discharge allowed more often. Higher -> export blocked sooner to keep reserve energy.',
+    morning_min_daily_pv_forecast_kwh: 'The trusted full-day PV forecast for the morning being evaluated must meet this minimum before Morning Dump or Morning Slow Charge can start or re-enter. Set 0 to disable the minimum.',
     morning_slow_charge_enabled: 'Affects: Morning Slow Charge automation branch. Off -> branch never activates. On -> optimizer can enforce slow charge behavior when other conditions pass.',
     morning_slow_charge_until: 'Affects: Morning Slow Charge time window end. Earlier time -> slow-charge stops sooner. Later time -> slow-charge can continue for more morning hours.',
     morning_slow_charge_rate_kw: 'Affects: charge limit target while Morning Slow Charge is active. Lower -> gentler grid/battery charging. Higher -> faster charging during the slow-charge window.',

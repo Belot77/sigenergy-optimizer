@@ -1,5 +1,9 @@
 # Roadmap
 
+## Morning minimum PV forecast in 2.3.109-haos120
+
+After manually installing `.120`, verify the runtime and the new dashboard setting. The optional trial uses **100 kWh** and ends by restoring **0**. During normal operation, check a fresh Morning decision against the trusted full-day forecast for its target solar day. Continue the existing live watch list when conditions occur. [Setup and acceptance checks](AI_HANDOVER.md#release-23109-haos120)
+
 ## Recent Decision Trace download and morning refill timing in 2.3.108-haos119
 
 After manually installing `.119`, confirm the runtime and open **Logs** in Home Assistant. Choose a row count and verify **Download Recent Trace** saves a JSON file with that many decisions when available. Check that the compact preview opens promptly and keep using **24 Hour Trace** for persisted history. Continue monitoring rare live conditions as part of normal operation. [Verification and rollback](AI_HANDOVER.md#release-23108-haos119)

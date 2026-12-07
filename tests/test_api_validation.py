@@ -369,6 +369,53 @@ class ApiValidationTests(unittest.TestCase):
         self.assertTrue(response["persisted"])
         self.assertEqual([env_key], response["persisted_keys"])
 
+    def test_morning_pv_forecast_floor_default_environment_and_model_validation(self) -> None:
+        key = "morning_min_daily_pv_forecast_kwh"
+        env_key = _config_key_to_env_var(key)
+        self.assertEqual("MORNING_MIN_DAILY_PV_FORECAST_KWH", env_key)
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(0.0, getattr(Settings(_env_file=None), key))
+            with patch.dict("os.environ", {env_key: "100.5"}):
+                self.assertEqual(100.5, getattr(Settings(_env_file=None), key))
+            for value in (-1, float("nan"), float("inf"), -float("inf"), True, False, "bad"):
+                with self.subTest(value=value), self.assertRaises(ValidationError):
+                    Settings(_env_file=None, **{key: value})
+
+    def test_morning_pv_forecast_floor_config_round_trip(self) -> None:
+        key = "morning_min_daily_pv_forecast_kwh"
+        env_key = _config_key_to_env_var(key)
+        cfg = Settings(_env_file=None, **{key: 0.0})
+        request = self._request(cfg)
+        with patch("app.routers.api._persist_config_keys_to_env", return_value=[env_key]) as persist:
+            response = asyncio.run(update_config_batch(request, ConfigBatchUpdateRequest(
+                updates=[ConfigUpdateRequest(key=key, value=100.5)], persist=True,
+            )))
+        self.assertEqual([env_key], response["persisted_keys"])
+        persist.assert_called_once_with(cfg, [key], {key: 100.5})
+        self.assertEqual(100.5, asyncio.run(get_config(request))[key])
+        self.assertEqual(0.0, self._single_update(cfg, key, 0)["value"])
+
+    def test_invalid_morning_pv_forecast_floor_does_not_activate_or_persist(self) -> None:
+        key = "morning_min_daily_pv_forecast_kwh"
+        for value in (-1, float("nan"), float("inf"), -float("inf"), True, False, "bad"):
+            for batch in (False, True):
+                with self.subTest(value=value, batch=batch):
+                    cfg = Settings(_env_file=None, **{key: 100.0, "morning_dump_min_soc": 30.0})
+                    request = self._request(cfg)
+                    update = ConfigUpdateRequest(key=key, value=value, persist=True)
+                    with patch("app.routers.api._persist_config_keys_to_env") as persist:
+                        with self.assertRaises(HTTPException):
+                            if batch:
+                                asyncio.run(update_config_batch(request, ConfigBatchUpdateRequest(
+                                    updates=[ConfigUpdateRequest(key="morning_dump_min_soc", value=40), update],
+                                    persist=True,
+                                )))
+                            else:
+                                asyncio.run(update_config(request, update))
+                    persist.assert_not_called()
+                    self.assertEqual(100.0, getattr(cfg, key))
+                    self.assertEqual(30.0, cfg.morning_dump_min_soc)
+
     def test_morning_slow_physical_export_settings_default_disabled(self) -> None:
         with patch.dict("os.environ", {}, clear=True):
             cfg = Settings(_env_file=None)

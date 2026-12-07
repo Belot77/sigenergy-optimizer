@@ -1,5 +1,9 @@
 # SigEnergy Optimizer for Home Assistant OS
 
+## Release 2.3.109-haos120
+
+In **Config → Morning Policies**, **Morning Minimum PV Forecast (kWh)** is an optional shared setting for new Morning Dump and Morning Slow operation. It defaults to **0** (off). Set it to **100 kWh** to trial the gate, or return it to **0** to end the trial, then select **Save Morning Policies**. When enabled, new or renewed operation requires a trusted full-day forecast for the target solar day that meets the minimum. Evening Boost continues to use its own adjustable tomorrow-forecast threshold. [Setup, verification and rollback](docs/AI_HANDOVER.md#release-23109-haos120)
+
 ## Release 2.3.108-haos119
 
 In **Logs**, **Download Recent Trace** saves the selected number of recent decisions as a JSON file. **Decision Trace** still opens the compact preview, and **24 Hour Trace** downloads the persisted history. This release also moves the morning refill timing calculation into the solar budget module and preserves its outputs and control behavior. [Verification and rollback](docs/AI_HANDOVER.md#release-23108-haos119)

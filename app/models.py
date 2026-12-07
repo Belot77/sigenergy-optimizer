@@ -178,6 +178,8 @@ class SolarState:
     forecast_remaining_observation_trusted: Optional[bool] = None
     forecast_today_observation_trusted: Optional[bool] = None
     forecast_tomorrow_observation_trusted: Optional[bool] = None
+    # Calendar-date evidence for the optional Morning policy admission floor.
+    morning_daily_pv_forecast_kwh: dict[str, float] = field(default_factory=dict)
     solar_power_now_kw: float = 0.0
 
     # Sun
