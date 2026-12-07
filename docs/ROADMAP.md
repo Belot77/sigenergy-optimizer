@@ -2,19 +2,19 @@
 
 ## Morning minimum PV forecast in 2.3.109-haos120
 
-After manually installing `.120`, verify the runtime and the new dashboard setting. The optional trial uses **100 kWh** and ends by restoring **0**. During normal operation, check a fresh Morning decision against the trusted full-day forecast for its target solar day. Continue the existing live watch list when conditions occur. [Setup and acceptance checks](AI_HANDOVER.md#release-23109-haos120)
+The 7 December evening trace verifies the installed `.120` runtime and the saved **100 kWh** minimum. Collect a **24 Hour Trace** after both Morning windows end on a day when the trusted full-day forecast is below 100 kWh during those windows. Saving **0** disables the cutoff if the operator chooses to end the trial. Continue the other live checks as their conditions occur. [Setup and acceptance checks](AI_HANDOVER.md#release-23109-haos120)
 
 ## Recent Decision Trace download and morning refill timing in 2.3.108-haos119
 
-After manually installing `.119`, confirm the runtime and open **Logs** in Home Assistant. Choose a row count and verify **Download Recent Trace** saves a JSON file with that many decisions when available. Check that the compact preview opens promptly and keep using **24 Hour Trace** for persisted history. Continue monitoring rare live conditions as part of normal operation. [Verification and rollback](AI_HANDOVER.md#release-23108-haos119)
+**Download Recent Trace** is verified on `.120` with 500 valid decisions saved from the operator's Home Assistant browser. Check compact-preview responsiveness during normal use and use **24 Hour Trace** for persisted history. [Verification and rollback](AI_HANDOVER.md#release-23108-haos119)
 
 ## PV curtailment diagnostics in 2.3.107-haos118
 
-On `.118` or later, check the existing PV cap and surplus fields in a 24 Hour Trace that includes post-install decisions. The offline suite and parity checks cover the extraction. [Release verification and rollback](AI_HANDOVER.md#release-23107-haos118)
+The 7 December `.120` trace confirms the PV cap and surplus fields are present during normal operation. Compare them with measured power if a natural curtailment event occurs. The offline suite and parity checks cover the extraction. [Release verification and rollback](AI_HANDOVER.md#release-23107-haos118)
 
 ## Demand Window house supply in 2.3.106-haos117
 
-`.117` installation is confirmed. Live verification is pending a naturally occurring negative import tariff while Demand Window is ON. Compare the requested and HA-reported import, PV and battery discharge limits with the measured grid, PV, battery and house power. Confirm the import target stays closed and that PV and battery power remain available to serve the house under the existing limits. [Incident and acceptance checks](AI_HANDOVER.md#demand-window-house-supply)
+The 7 December `.120` trace shows a 0 kW import target with Demand Window ON and positive prices. When a negative price coincides with Demand Window ON, compare the requested and HA-reported import, PV and battery discharge limits with measured grid, PV, battery and house power. Confirm the import target stays closed and that PV and battery power remain available to serve the house under the existing limits. Review the January 2027 Amber bill separately for the actual demand charge. [Incident and acceptance checks](AI_HANDOVER.md#demand-window-house-supply)
 
 ## Solar Bypass from 2.3.105-haos116
 
