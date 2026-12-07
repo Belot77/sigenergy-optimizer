@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.110-haos121
+
+- Explain in the Overview card when Solar Bypass needs the remaining forecast for the house and battery or is waiting for the recovered forecast budget to hold. The detailed diagnostics and Decision Trace retain both reason codes.
+
 ## 2.3.109-haos120
 
 - Add **Morning Minimum PV Forecast (kWh)** for new or renewed Morning Dump and Morning Slow activity. The setting defaults to 0 (off). A positive setting requires a trusted full-day forecast at or above the minimum for the target solar day. Already-applied activity continues under its existing guards.

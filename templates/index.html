@@ -2437,6 +2437,17 @@ function fmtSolarMetric(v, unit, digits=2){
 }
 function fmtSolarText(v){ const t = String(v ?? '').trim(); return t ? t : '—'; }
 
+function solarSurplusInactiveSummary(reason) {
+  switch (reason) {
+    case 'energy_budget_not_positive':
+      return 'Solar Bypass paused. The remaining forecast is needed for the house and battery.';
+    case 'aggregate_budget_reentry_qualifying':
+      return 'Solar Bypass is waiting for the recovered forecast budget to hold.';
+    default:
+      return `Solar Surplus policy inactive — ${fmtSolarText(reason)}`;
+  }
+}
+
 function setPendingBadge(id, on, status='pending', text='Pending...') {
   const el = document.getElementById(id);
   if (!el) return;
@@ -2675,7 +2686,7 @@ function updateOverview() {
     ? `Operator mode owns control (${s.sigenergy_mode}); Solar Surplus is not active control.`
     : (solar.policy_active
       ? 'Solar Surplus policy active — final policy ownership only; physical export is not implied.'
-      : `Solar Surplus policy inactive — ${fmtSolarText(solar.fail_reason)}`);
+      : solarSurplusInactiveSummary(solar.fail_reason));
   const solarThresholdMode = solar.previous_final_policy_active === true
     ? 'Continuation'
     : (solar.previous_final_policy_active === false ? 'Entry' : '—');

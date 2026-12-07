@@ -1,5 +1,16 @@
 # SigEnergy Optimizer AI Handover
 
+## Release 2.3.110-haos121
+
+The **Solar Surplus Diagnostics** card on Overview now gives plain-English messages for two inactive Solar Bypass states. Installation is pending.
+
+- `energy_budget_not_positive` displays “Solar Bypass paused. The remaining forecast is needed for the house and battery.”
+- `aggregate_budget_reentry_qualifying` displays “Solar Bypass is waiting for the recovered forecast budget to hold.”
+
+This release changes Overview display text only. The **Why inactive / blocked** row and Decision Trace show the technical reason codes. When either state occurs during normal operation, compare the Overview message with that row. [Open live control checks](ROADMAP.md)
+
+To roll back, restore the pre-update add-on backup or use `2.3.109-haos120`, source `ed59e4014dc12c1da9398e6f74bd9c528f721c3d` and OCI index `sha256:9f753bbf6b351a4cac63dfa6147395619390c6e75b5ae01b43d2950b903f2342`. [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.109-haos120)
+
 ## Release 2.3.109-haos120
 
 The operator reported installing `.120`. The 7 December 2026 **Download Recent Trace** JSON contains 500 valid decisions from 18:08:28 to 18:46:56 AEDT. Every row reports runtime `2.3.109-haos120`, and all 500 applications report success. The latest supplied startup log with a source commit is for `.117`.
