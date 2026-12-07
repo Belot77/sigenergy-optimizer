@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.109-haos120
+
+- Add **Morning Minimum PV Forecast (kWh)** for new or renewed Morning Dump and Morning Slow activity. The setting defaults to 0 (off). A positive setting requires a trusted full-day forecast at or above the minimum for the target solar day. Already-applied activity continues under its existing guards.
+
 ## 2.3.108-haos119
 
 - Replace **Copy Trace JSON** in Logs with **Download Recent Trace**, which saves the selected recent decisions as a JSON file.

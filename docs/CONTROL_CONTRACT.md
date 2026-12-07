@@ -647,6 +647,14 @@ Home Assistant can report `below_horizon` while `next_setting` still shows the o
 
 Later admission still requires both 120-second minimums and all current gates. Loss of reserve, tariff eligibility, authority or any other required evidence resets qualification; pending or failed restrictive application cannot preserve it. This path is separate from the uninterrupted continuation of an already admitted session described above.
 
+## Morning minimum PV forecast
+
+`.120` adds the shared **Morning Minimum PV Forecast (kWh)** setting for Morning Dump and Morning Slow Charge. A value of 0 keeps the extra gate off. A positive value requires a trusted full-day PV forecast for the policy's target local solar day at or above the setting on fresh admission or re-entry. Missing or untrusted evidence, or a forecast below the setting, blocks that admission. The existing timing, refill feasibility, SoC, priority and actuator checks still apply.
+
+The aggregate Forecast Today report must be recent and from the current site-local date to qualify by recency. Complete `detailedForecast` periods for the target day can corroborate an older aggregate with a valid report timestamp. A complete series that disagrees with the reported total blocks admission. The optimizer reevaluates this gate in its regular cycles.
+
+A full-day forecast drop or trust loss alone leaves a genuinely applied Morning policy running under its existing guards. With the gate enabled, new admission after a stop, failed application, preemption or process restart requires current forecast evidence. Evening Boost keeps its separate, configurable tomorrow-forecast minimum, which defaults to 100 kWh.
+
 ## Morning Dump
 
 Morning Dump is deliberate stored-battery export. While its existing time window, configurable floor, forecast feasibility, and safety rules remain valid, it may own `BATTERY_EXPORT` and use `Command Discharging (PV First)`.
@@ -657,13 +665,13 @@ While Morning Dump remains active and therefore keeps import permission closed, 
 
 Eligibility requires trusted timed refill feasibility. The model must not assume that a future Morning Slow relief condition will rescue refill feasibility; missing, untrusted, gapped, or insufficient evidence fails closed. The current operator floor remains 15%, recorded as operator configuration rather than a software default.
 
-Do not convert Morning Dump into MSC surplus permission. Do not add a hard PV forecast floor unless later evidence and a separate approved change justify one.
+Morning Dump retains its deliberate battery-export intent. Fresh admission also follows the optional [Morning minimum PV forecast](#morning-minimum-pv-forecast).
 
 ### PR #70 behavior published in `.88`: same-morning Dump refill retirement
 
 After a successfully completed automatic Morning Dump loses trusted timed refill feasibility, retire Dump admission for that same identified morning window. Only a completed, selected positive battery-export Dump arms this process-local history; decision-only previews cannot arm or retire it. Commit arm/retirement only during actual application, and retain retirement through failed closure, cancellation and operator-mode changes. Trusted capacity and available-energy evidence are part of refill trust; the independent 15% SoC floor alone is not a retirement trigger. A later morning may qualify again in the same process. A restart loses the latch; even in the same morning, a fresh decision must pass all current eligibility, authority and settlement gates before Dump can qualify again. Fewer same-window export opportunities, including after forecast improvement, are deliberate.
 
-Do not convert Morning Dump into MSC surplus permission. Do not add a hard PV forecast floor unless later evidence and a separate approved change justify one.
+The `.88` change added same-window retirement. The optional [Morning minimum PV forecast](#morning-minimum-pv-forecast) is a separate admission check introduced in `.120`.
 
 ### PR #76 floor-stop admission retirement (published in .90)
 
@@ -688,7 +696,7 @@ Morning Slow is a charging policy:
 - actual export is genuine MSC surplus;
 - it never owns `BATTERY_EXPORT` merely because Morning Slow is active.
 
-Morning Slow must not retain legacy measured-PV start/ramp/probe gates for its export ceiling. Do not add a hard PV forecast floor without separate evidence and approval.
+Morning Slow must not retain legacy measured-PV start/ramp/probe gates for its export ceiling. Fresh Morning Slow admission follows the optional [Morning minimum PV forecast](#morning-minimum-pv-forecast).
 
 Refill feasibility uses trusted timed detailed-forecast opportunity through same-day sunset minus the configured sunset cutoff. The configured Morning Slow end time ends this policy's ownership; it is not the refill deadline. If slow charging is infeasible but normal bounded charging offers strictly greater safe refill opportunity, release only Morning Slow's artificial charge cap. Missing or untrusted evidence cannot authorize relief, and no arbitrary 60-second stabilization applies.
 

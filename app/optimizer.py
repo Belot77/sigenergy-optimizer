@@ -166,7 +166,7 @@ _POWER_LIMIT_MAX_KW = 100.0
 # timestamp jitter; keep derived-flow coherence equally narrow and independent
 # of the much wider per-sensor freshness window.
 _DERIVED_POWER_FLOW_MAX_SKEW_SECONDS = 5.0
-_RUNTIME_SIGNATURE = "2.3.108-haos119"
+_RUNTIME_SIGNATURE = "2.3.109-haos120"
 _SOLAR_HANDOFF_HA_TIMEOUT_SECONDS = 3.0
 _MSC_EXPORT_PENDING_REASON = (
     "Waiting for confirmation of export closure and Maximum Self Consumption."
@@ -370,6 +370,7 @@ class SigEnergyOptimizer:
         self._last_state: Optional[SolarState] = None
         self._last_decision: Optional[Decision] = None
         self._morning_dump_applied_window: Optional[tuple[str, float, float]] = None
+        self._morning_pv_floor_continuation: Optional[tuple[str, str]] = None
         self._morning_dump_retired_window_id: Optional[str] = None
         self._morning_dump_floor_retired_window_id: Optional[str] = None
         self._evening_boost_reentry = _EveningBoostReentry()
@@ -588,6 +589,7 @@ class SigEnergyOptimizer:
             # Keep the pending close/MSC barrier; its old request proof is invalid.
             self._msc_transition = _MscTransition()
         self._last_observed_control_mode = None
+        self._morning_pv_floor_continuation = None
         if self._last_decision is not None:
             self._configuration_holdoff_continuity = bool(
                 self._last_decision.standby_holdoff_active
@@ -2073,6 +2075,7 @@ class SigEnergyOptimizer:
         Falls back gracefully to pure heartbeat polling when the WebSocket
         is disconnected — no separate code path needed.
         """
+        self._morning_pv_floor_continuation = None
         self._reset_evening_boost_reentry("optimizer_start_requires_qualification")
         self._msc_maintenance_generation += 1
         self._retire_accepted_restrictive_settlement(require_close=True)
@@ -2325,6 +2328,7 @@ class SigEnergyOptimizer:
                 self._accumulate_history(state, decision)
                 self._record_price_tracking(state, decision)
             except asyncio.CancelledError:
+                self._morning_pv_floor_continuation = None
                 self._pending_msc_status = None
                 self._retire_accepted_restrictive_settlement(require_close=True)
                 self._accepted_restrictive_retry = None
@@ -2345,6 +2349,7 @@ class SigEnergyOptimizer:
                     if not isinstance(exc, _AcceptedRestrictiveSettlementExpired):
                         self._accepted_restrictive_retry = None
                 if not application_committed:
+                    self._morning_pv_floor_continuation = None
                     self._msc_maintenance_epoch = None
                     if application_attempted:
                         self._import_topup_ledger.invalidate(datetime.now(self._tz), "application_not_confirmed")
@@ -4423,8 +4428,8 @@ class SigEnergyOptimizer:
             else 0.0
         )
         tomorrow_detail_total_kwh: Optional[float] = None
+        local_today = datetime.now(self._tz).date()
         if forecast_tomorrow_observation.available:
-            local_today = datetime.now(self._tz).date()
             tomorrow_start = datetime.combine(
                 local_today + timedelta(days=1),
                 time.min,
@@ -4474,6 +4479,24 @@ class SigEnergyOptimizer:
         s.solcast_detailed_source_trusted = bool(
             forecast_today_observation.available
         )
+        if cfg.morning_min_daily_pv_forecast_kwh > 0:
+            local_tomorrow = local_today + timedelta(days=1)
+            today_start_ts = datetime.combine(local_today, time.min, tzinfo=self._tz).timestamp()
+            tomorrow_start_ts = datetime.combine(local_tomorrow, time.min, tzinfo=self._tz).timestamp()
+            today_detail_total_kwh = None
+            if forecast_today_observation.available:
+                today_detail_total_kwh = self._detailed_forecast_energy_for_window(
+                    s.solcast_detailed, today_start_ts, tomorrow_start_ts,
+                )
+            for target_day, aggregate, detail_total in (
+                (local_today, forecast_today_observation, today_detail_total_kwh),
+                (local_tomorrow, forecast_tomorrow_observation, tomorrow_detail_total_kwh),
+            ):
+                total = self._trusted_morning_daily_pv_forecast(
+                    aggregate, detail_total, today_start_ts, tomorrow_start_ts, observed_at.timestamp(),
+                )
+                if total is not None:
+                    s.morning_daily_pv_forecast_kwh[target_day.isoformat()] = total
         provider_obj = bulk.get(s.solcast_provider_source[1])
         if isinstance(provider_obj, dict):
             s.solcast_provider_polled = provider_obj.get("state")
@@ -4961,6 +4984,40 @@ class SigEnergyOptimizer:
             else None
         )
         applied_dump_window = self._morning_dump_applied_window
+        morning_day = datetime.fromtimestamp(now_ts, tz=self._tz).date().isoformat()
+        dump_forecast_day = morning_dump_window[0] if morning_dump_window else None
+        dump_daily_pv = s.morning_daily_pv_forecast_kwh.get(dump_forecast_day) if dump_forecast_day else None
+        slow_daily_pv = s.morning_daily_pv_forecast_kwh.get(morning_day)
+        morning_daily_pv_floor = cfg.morning_min_daily_pv_forecast_kwh
+        dump_pv_floor_passed = morning_daily_pv_floor == 0 or (
+            dump_daily_pv is not None and dump_daily_pv >= morning_daily_pv_floor
+        )
+        slow_pv_floor_passed = morning_daily_pv_floor == 0 or (
+            slow_daily_pv is not None and slow_daily_pv >= morning_daily_pv_floor
+        )
+        morning_continuation = (
+            self._morning_pv_floor_continuation
+            if not self._manual_mode_override and self._accepted_restrictive_settlement is None
+            and s.sigenergy_mode_observed and s.sigenergy_mode == cfg.automated_option
+            and s.ha_control_enabled and s.ha_control_switch_available and s.ha_control_switch_state == "on"
+            and s.ems_mode_observed
+            else None
+        )
+        dump_pv_floor_continuing = bool(
+            morning_continuation == ("morning_dump", dump_forecast_day)
+            and self._morning_dump_window_current(morning_dump_window, now_ts)
+            and self._morning_dump_window_current(applied_dump_window, now_ts)
+            and applied_dump_window[0] == dump_forecast_day
+            and s.current_ems_mode == MODE_CMD_DISCHARGE_PV
+            and self._grid_limit_is_observed(s.current_export_limit, s.current_export_limit_observed)
+            and s.current_export_limit > 0.011
+            # Successful discharge arms this barrier for the eventual return to MSC.
+            and (self._msc_transition is None or self._msc_transition == _MscTransition())
+        )
+        slow_pv_floor_continuing = bool(
+            morning_continuation == ("morning_slow", morning_day)
+            and s.current_ems_mode == MODE_MAX_SELF and self._msc_transition is None
+        )
         # Decisions expose a restrictive candidate; only actual application may
         # retire the episode. Preview/decision-only calls cannot set the latch.
         morning_dump_refill_retire_candidate = (
@@ -4992,7 +5049,8 @@ class SigEnergyOptimizer:
             and morning_dump_current_window_id == self._morning_dump_floor_retired_window_id
         )
         morning_dump_active = bool(
-            not morning_dump_refill_window_retired
+            (dump_pv_floor_passed or dump_pv_floor_continuing)
+            and not morning_dump_refill_window_retired
             and not morning_dump_floor_window_retired
             and battery_soc_trusted
             and battery_capacity_trusted
@@ -5038,7 +5096,8 @@ class SigEnergyOptimizer:
             if sunset_ts else now_ts
         )
         morning_slow_charge_active = bool(
-            battery_capacity_trusted
+            (slow_pv_floor_passed or slow_pv_floor_continuing)
+            and battery_capacity_trusted
             and available_discharge_energy_trusted
             and self._morning_slow_charge_active(
                 s,
@@ -7465,6 +7524,10 @@ class SigEnergyOptimizer:
             "close_to_sunset": close_to_sunset,
             "within_morning_grace": within_morning_grace,
             "morning_dump_active": morning_dump_active,
+            "morning_dump_pv_forecast_floor_passed": dump_pv_floor_passed,
+            "morning_slow_pv_forecast_floor_passed": slow_pv_floor_passed,
+            "morning_dump_pv_forecast_floor_continuing": dump_pv_floor_continuing,
+            "morning_slow_pv_forecast_floor_continuing": slow_pv_floor_continuing,
             "morning_dump_refill_window_retired": morning_dump_refill_window_retired,
             "morning_dump_floor_window_retired": morning_dump_floor_window_retired,
             "morning_slow_charge_active": morning_slow_charge_active,
@@ -7787,6 +7850,11 @@ class SigEnergyOptimizer:
                 else "refill_veto_pending_application" if morning_dump_refill_retire_candidate
                 else "not_retired"
             ),
+            "morning_min_daily_pv_forecast_kwh": morning_daily_pv_floor,
+            "morning_dump_pv_forecast_target_day": dump_forecast_day,
+            "morning_dump_daily_pv_forecast_kwh": dump_daily_pv,
+            "morning_slow_pv_forecast_target_day": morning_day,
+            "morning_slow_daily_pv_forecast_kwh": slow_daily_pv,
             "morning_dump_refill_timing_reason": morning_dump_refill_timing[
                 "reason"
             ],
@@ -8319,6 +8387,7 @@ class SigEnergyOptimizer:
     async def _apply(
         self, s: SolarState, d: Decision,
     ) -> _ActuatorApplicationResult:
+        self._morning_pv_floor_continuation = None
         self._apply_morning_dump_retirement(d, s)
         self._msc_diagnostic("start")
         self._msc_diagnostic_phase = "primary"
@@ -8377,11 +8446,13 @@ class SigEnergyOptimizer:
             self._msc_maintenance_epoch = None
         self._msc_diagnostic_context["phase_after"] = self._msc_transition.phase if self._msc_transition else "idle"
         self._msc_diagnostic("finish", "succeeded" if result.succeeded else "pending" if result.transition_pending or result.restrictive_settlement_pending else "failed")
-        if (
+        completed_automatic = (
             result.succeeded and result.automatic_application_completed
             and not result.fallback_attempted and not result.transition_pending
             and not result.restrictive_settlement_pending
-            and d.morning_dump_active and d.export_intent == BATTERY_EXPORT
+        )
+        if (
+            completed_automatic and d.morning_dump_active and d.export_intent == BATTERY_EXPORT
             and d.trace_values.get("battery_export_final_owner") == "morning_dump"
             and d.ems_mode in DISCHARGE_MODES and d.export_limit > .01
         ):
@@ -8390,6 +8461,17 @@ class SigEnergyOptimizer:
                     and window[0] != self._morning_dump_retired_window_id
                     and window[0] != self._morning_dump_floor_retired_window_id):
                 self._morning_dump_applied_window = window
+                self._morning_pv_floor_continuation = ("morning_dump", window[0])
+        elif (
+            completed_automatic and d.morning_slow_charge_active
+            and d.trace_gates.get("morning_slow_genuinely_owns_charging")
+            and d.trace_values.get("ess_charge_limit_owner") == "morning_slow"
+            and d.ems_mode == MODE_MAX_SELF and d.import_limit <= 0.0
+            and d.export_intent != BATTERY_EXPORT
+        ):
+            local_day = datetime.now(self._tz).date().isoformat()
+            if d.trace_values.get("morning_slow_pv_forecast_target_day") == local_day:
+                self._morning_pv_floor_continuation = ("morning_slow", local_day)
         return result
 
     async def _apply_with_msc_proof(
@@ -10673,6 +10755,7 @@ class SigEnergyOptimizer:
                 raise RuntimeError("Mode configuration changed while request was waiting; retry the selection")
             # Direct requests can open and close import entirely between ticks.
             self.invalidate_import_accounting("direct_operator_mode_boundary")
+            self._morning_pv_floor_continuation = None
             self._reset_evening_boost_reentry("operator_mode_request")
             # Update the input_select in HA
             requested_at = datetime.now(timezone.utc).timestamp()
@@ -11817,6 +11900,33 @@ class SigEnergyOptimizer:
         else:
             result["reason"] = "refill_infeasible_even_at_normal_capability"
         return result
+
+    @staticmethod
+    def _trusted_morning_daily_pv_forecast(
+        observation: HVACObservedValue,
+        detail_total_kwh: Optional[float],
+        report_day_start_ts: float,
+        report_day_end_ts: float,
+        observed_at_ts: float,
+    ) -> Optional[float]:
+        total_kwh = observation.value
+        report_ts = observation.observed_at_ts
+        if not (
+            observation.available and isinstance(total_kwh, (int, float))
+            and not isinstance(total_kwh, bool) and math.isfinite(total_kwh)
+            and total_kwh >= 0.0
+            and report_ts is not None and math.isfinite(report_ts)
+            and report_ts <= observed_at_ts + 5.0
+        ):
+            return None
+        current_report = (
+            observation.fresh and report_day_start_ts <= report_ts < report_day_end_ts
+        )
+        if detail_total_kwh is not None:
+            return float(total_kwh) if math.isclose(
+                total_kwh, detail_total_kwh, rel_tol=0.0, abs_tol=0.01,
+            ) else None
+        return float(total_kwh) if current_report else None
 
     def _detailed_forecast_energy_for_window(
         self,

@@ -246,8 +246,11 @@ class Settings(BaseSettings):
     standby_holdoff_end_time: str = Field("11:00", env="STANDBY_HOLDOFF_END_TIME")
 
     # ------------------------------------------------------------------
-    # Morning slow charge
+    # Morning policy settings
     # ------------------------------------------------------------------
+    morning_min_daily_pv_forecast_kwh: float = Field(
+        0.0, ge=0.0, allow_inf_nan=False, env="MORNING_MIN_DAILY_PV_FORECAST_KWH",
+    )
     morning_slow_charge_enabled: bool = Field(False, env="MORNING_SLOW_CHARGE_ENABLED")
     morning_slow_charge_until: str = Field("11:00", env="MORNING_SLOW_CHARGE_UNTIL")
     morning_slow_charge_rate_kw: float = Field(2.0, env="MORNING_SLOW_CHARGE_RATE_KW")
@@ -371,12 +374,13 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
+        "morning_min_daily_pv_forecast_kwh",
         "grid_connection_export_limit_kw",
         "morning_slow_physical_export_headroom_kw",
         mode="before",
     )
     @classmethod
-    def _validate_morning_slow_physical_export_setting_type(
+    def _validate_morning_numeric_setting_type(
         cls,
         value: object,
     ) -> object:

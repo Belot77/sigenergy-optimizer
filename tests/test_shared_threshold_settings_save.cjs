@@ -51,6 +51,7 @@ async function openDashboard(managed = []) {
     export_spike_threshold: 0, export_spike_min_soc: 0, export_spike_full_power: false,
     allow_low_medium_export_positive_fit: false, allow_positive_fit_battery_discharging: false,
     morning_dump_enabled: true, morning_dump_hours_before_sunrise: 2, morning_dump_min_soc: 15,
+    morning_min_daily_pv_forecast_kwh: 0,
     evening_boost_enabled: true, evening_boost_min_feedin_price: 0.01,
     evening_aggressive_floor: 80, evening_boost_forecast_safety: 1.2,
     evening_boost_min_tomorrow_forecast_kwh: 100,
@@ -301,6 +302,23 @@ test('Acknowledging a save preserves a newer edit made while the request is pend
   await ui.save(EXPORT);
   assert.deepEqual(ui.requests, [{ export_limit_high: 12 }, { export_limit_high: 13 }]);
   assert.equal(ui.value('tExpHighLimit'), '13');
+});
+
+test('Morning Policies saves the shared daily forecast floor and accepts disabling it', async () => {
+  const ui = await openDashboard();
+  const section = 'morning_policies';
+  const key = 'morning_min_daily_pv_forecast_kwh';
+  const id = setting(section, key);
+  assert.match(ui.markup(), /Morning Minimum PV Forecast \(kWh\)/);
+  assert.match(ui.markup(), /Morning Dump or Morning Slow Charge can start or re-enter/);
+  assert.equal(ui.value(id), '0');
+
+  ui.edit(id, '100');
+  await ui.save(section);
+  ui.edit(id, '0');
+  await ui.save(section);
+
+  assert.deepEqual(ui.requests, [{ [key]: 100 }, { [key]: 0 }]);
 });
 
 test('A Morning Dump duration edit omits an untouched floor changed by another client', async () => {

@@ -2,6 +2,8 @@
 
 ## Published release and live verification
 
+`2.3.109-haos120` adds the shared, opt-in **Morning Minimum PV Forecast (kWh)** for new or renewed Morning Dump and Morning Slow activity. It defaults to 0 (off). Installation and the optional 100 kWh live trial are pending. [Setup, verification and rollback](AI_HANDOVER.md#release-23109-haos120)
+
 `2.3.108-haos119` packages the recent Decision Trace download and the morning refill timing extraction. Manual installation and saving a recent trace in the actual Home Assistant browser are pending. `.117` remains the latest confirmed installation. [Verification and rollback](AI_HANDOVER.md#release-23108-haos119)
 
 The prior published `2.3.107-haos118` packages the PV curtailment diagnostics extraction with the existing Decision Trace controls and energy-control behavior. The offline suite passed 1,940 tests and 1,935 subtests, with three Windows filesystem tests skipped. Installation has yet to be confirmed. [Parity results and rollback](AI_HANDOVER.md#release-23107-haos118)
