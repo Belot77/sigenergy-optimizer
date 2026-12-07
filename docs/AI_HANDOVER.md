@@ -2,7 +2,9 @@
 
 ## Release 2.3.109-haos120
 
-Manual installation of `.120` is pending. `.119` is the previous published release and `.117` remains the latest confirmed Home Assistant startup in the available logs.
+The operator reported installing `.120`. The 7 December 2026 **Download Recent Trace** JSON contains 500 valid decisions from 18:08:28 to 18:46:56 AEDT. Every row reports runtime `2.3.109-haos120`, and all 500 applications report success. The latest supplied startup log with a source commit is for `.117`.
+
+The same trace shows trusted Demand Window ON and a 0 kW import target in all 500 decisions. Measured import ranged from 0 to 0.376 kW. Import prices were positive throughout. The negative-price house-supply check remains on the live watch list. The operator is staying on the demand tariff and will check the January 2027 Amber bill. [Demand Window house-supply check](#demand-window-house-supply)
 
 ### Morning minimum PV forecast
 
@@ -12,21 +14,23 @@ A positive setting requires a trusted full-day forecast for the policy's target 
 
 Forecast Today can qualify by a recent Home Assistant report from the current site-local date. Complete detailed forecast periods for the target day can corroborate an older, valid report. A complete series that disagrees with the reported total blocks admission. The optimizer evaluates the gate in its regular cycles.
 
+All 500 decisions in the 7 December evening trace used the saved 100 kWh setting and passed both forecast gates with a trusted full-day forecast of 108.41 kWh. Both Morning policies were inactive in that capture. Morning-window admission still needs live evidence.
+
 - **Monitor-only.** In Decision Trace, compare the `morning_*_pv_forecast_floor_*` fields with the configured minimum and Morning ownership.
 - **Dry-run.** Compare enabled snapshots below, at, and above 100 kWh, and unavailable or untrusted evidence. Confirm the threshold admits a qualifying fresh start at equality and that 0 restores the previous eligibility path.
-- **Live Automated.** After installation and enabling the trial, observe a qualifying natural morning. Compare the forecast gate and Morning decision with the Home Assistant limits and measured power. Confirm existing guards still control when a Morning action stops.
+- **Live Automated.** Keep the trial at 100 kWh and export a **24 Hour Trace** after both Morning windows finish on a day with a trusted forecast below the cutoff. Check both floor results, continuation flags and final owners for fresh starts. On a later qualifying morning at or above the cutoff, compare the Morning decision with the Home Assistant limits and measured power.
 
 To roll back the build, restore the pre-update add-on backup or use immutable `2.3.108-haos119`, source `3d8093ab87e18023b90c5ae01ac851aa278b4893` and OCI index `sha256:2b00141c0bf681540e89ea892c5eaebec08e1dd8e100549d980accefcfdcf5f0`. [Control contract](CONTROL_CONTRACT.md#morning-minimum-pv-forecast) · [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.108-haos119)
 
 ## Release 2.3.108-haos119
 
-Manual installation is pending. The latest confirmed Home Assistant startup is `.117`. The prior published `.118` build has no confirmed installation in the available logs.
+These changes shipped in `.119` and are included in the installed `.120`.
 
 ### Recent Decision Trace download
 
 **Download Recent Trace** replaces **Copy Trace JSON** in Logs. It saves the selected row count as a JSON file using the existing Decision Trace endpoint and authorization checks. **Decision Trace** still opens the compact preview, and **24 Hour Trace** downloads the persisted history.
 
-The standalone change passed 49 Node dashboard tests and 76 Python trace and UI tests. An isolated Chrome run using a Home Assistant-style ingress URL saved a 500-row, 11.4 MiB fixture byte for byte. After installing `.119`, open Logs in the actual Home Assistant browser, choose a row count, download the recent trace, and verify that the file contains that many decisions when enough are available. Use **24 Hour Trace** for a full history capture.
+The standalone change passed 49 Node dashboard tests and 76 Python trace and UI tests. An isolated Chrome run using a Home Assistant-style ingress URL saved a 500-row, 11.4 MiB fixture byte for byte. The 7 December JSON from `.120` confirms the live browser download with 500 valid decisions. Use **24 Hour Trace** for a full history capture.
 
 ### Morning refill timing
 
@@ -46,7 +50,7 @@ Monitor-only views and dry-run traces report possible hidden PV as advisory evid
 
 The offline suite passed 1,940 tests and 1,935 subtests. Three Windows filesystem tests were skipped. Independent parity checks matched 1,728 simulated decisions and six simulated applications, including ordered Home Assistant writes.
 
-Manual installation in Home Assistant is pending. After installing, verify the runtime signature and check the PV cap and surplus fields in a 24 Hour Trace that includes post-install decisions. Record qualifying live cases during normal operation.
+The installed `.120` includes this extraction. Its 7 December trace contains the PV cap and surplus fields and shows requested and HA-reported PV MAX at 25 kW. Continue to observe the diagnostics during a natural curtailment event.
 
 To roll back after installation, restore the pre-update add-on backup or use immutable `2.3.106-haos117`, source `61f2c93f6940510cdf6568b553baff6590a277ff` and OCI index `sha256:239dcafca9f08f9ce012b078cdb6b3d6c868d4ed9b941d44b25f649de6bbb414`. [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.106-haos117)
 
