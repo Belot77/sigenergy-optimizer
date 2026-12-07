@@ -15,11 +15,12 @@ function openDashboard() {
   const noop = () => {};
   const classList = { add: noop, remove: noop, toggle: noop, contains: () => false };
   const style = { setProperty: noop, removeProperty: noop };
-  const ids = /^(?:power-|powerStatusAge$|reasonBar$|lbl-gBattFlow$|nowFlow$|emsMode$|expLim$|impLim$|pvMax$|essChgLim$|essDchLim$|haCtrl$|wsDot$)/;
+  const ids = /^(?:power-|powerStatusAge$|reasonBar$|lbl-gBattFlow$|nowFlow$|modeSelect$|emsMode$|expLim$|impLim$|pvMax$|essChgLim$|essDchLim$|haCtrl$|wsDot$|solarPolicySummary$|solarFailReason$)/;
   const elements = new Map([...template.matchAll(/\bid="([^"]+)"/g)]
     .map(([, id]) => id)
     .filter(id => ids.test(id))
     .map(id => [id, { classList, style }]));
+  elements.get('modeSelect').options = [{ text: 'Automated' }, { text: 'Manual' }];
   let response;
   let socket;
   const context = {
@@ -121,4 +122,55 @@ test('WebSocket replaces previous evidence, and a later REST response clears mis
   for (const key of ['grid_export', 'grid_import', 'ess_charge']) {
     assert.deepEqual(rowText(dashboard, key), ['Unknown', 'Unavailable', 'Unavailable']);
   }
+});
+
+test('REST and WebSocket explain Solar Bypass budget states while preserving technical reasons', async () => {
+  const dashboard = openDashboard();
+  const deficit = 'energy_budget_not_positive';
+  const reentry = 'aggregate_budget_reentry_qualifying';
+  const deficitMessage = 'Solar Bypass paused. The remaining forecast is needed for the house and battery.';
+  const reentryMessage = 'Solar Bypass is waiting for the recovered forecast budget to hold.';
+  const status = fail_reason => ({
+    sigenergy_mode: 'Automated',
+    solar_surplus_diagnostics: { policy_active: false, fail_reason },
+  });
+  const summary = dashboard.elements.get('solarPolicySummary');
+  const detail = dashboard.elements.get('solarFailReason');
+
+  await dashboard.poll(status(deficit));
+  assert.equal(summary.textContent, deficitMessage);
+  assert.equal(detail.textContent, deficit);
+
+  dashboard.receive(status(reentry));
+  assert.equal(summary.textContent, reentryMessage);
+  assert.equal(detail.textContent, reentry);
+
+  dashboard.receive(status(deficit));
+  assert.equal(summary.textContent, deficitMessage);
+  assert.equal(detail.textContent, deficit);
+
+  await dashboard.poll(status(reentry));
+  assert.equal(summary.textContent, reentryMessage);
+  assert.equal(detail.textContent, reentry);
+});
+
+test('Active and operator-owned Solar status take precedence over budget wording', async () => {
+  const dashboard = openDashboard();
+  const reason = 'energy_budget_not_positive';
+  const summary = dashboard.elements.get('solarPolicySummary');
+  const detail = dashboard.elements.get('solarFailReason');
+
+  await dashboard.poll({
+    sigenergy_mode: 'Automated',
+    solar_surplus_diagnostics: { policy_active: true, fail_reason: reason },
+  });
+  assert.match(summary.textContent, /^Solar Surplus policy active/);
+  assert.equal(detail.textContent, reason);
+
+  dashboard.receive({
+    sigenergy_mode: 'Manual',
+    solar_surplus_diagnostics: { policy_active: false, fail_reason: reason },
+  });
+  assert.match(summary.textContent, /^Operator mode owns control \(Manual\)/);
+  assert.equal(detail.textContent, 'Operator mode owns control');
 });

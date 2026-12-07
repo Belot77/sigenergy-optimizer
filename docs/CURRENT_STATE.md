@@ -2,6 +2,8 @@
 
 ## Published release and live verification
 
+`2.3.110-haos121` explains two Solar Bypass budget states in the Overview card while keeping the technical reasons in detailed diagnostics and Decision Trace. Installation and an Overview check during normal operation are pending. [Wording, verification and rollback](AI_HANDOVER.md#release-23110-haos121)
+
 `2.3.109-haos120` is installed. The 7 December 2026 evening trace reports that runtime and the saved **100 kWh** setting in all 500 decisions. A trusted forecast of 108.41 kWh passed both Morning forecast checks. A naturally low-forecast morning is still needed to verify the cutoff blocks new starts. [Evidence, setup and rollback](AI_HANDOVER.md#release-23109-haos120)
 
 `2.3.108-haos119` packaged the recent Decision Trace download and the morning refill timing extraction. The 500-row JSON supplied on 7 December confirms **Download Recent Trace** works in the operator's Home Assistant browser on `.120`. [Verification and rollback](AI_HANDOVER.md#release-23108-haos119)
