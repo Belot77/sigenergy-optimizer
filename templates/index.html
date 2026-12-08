@@ -467,6 +467,17 @@ html.theme-dark .cfg-help{color:#9fb3cf}
 
     <div class="reason-bar" id="reasonBar">Control summary: Waiting for first cycle</div>
 
+    <section class="card" aria-labelledby="morningPvCutoffTitle" title="Forecast check for the last completed decision">
+      <h2 class="card-title" id="morningPvCutoffTitle">Morning forecast cutoff</h2>
+      <div class="glance-sub" id="morningPvCutoffSummary">Waiting for an optimizer decision.</div>
+      <div id="morningPvCutoffPolicies" hidden>
+        <div class="flabel">Morning Dump</div>
+        <div class="glance-sub" id="morningPvCutoffDump"></div>
+        <div class="flabel">Morning Slow Charge</div>
+        <div class="glance-sub" id="morningPvCutoffSlow"></div>
+      </div>
+    </section>
+
     <!-- SigEnergy Mode -->
     <div class="card">
       <div class="card-title">SigEnergy Mode</div>
@@ -2197,6 +2208,7 @@ async function poll() {
     const r = await fetch(addonApiUrl('api/status'), { headers: buildAuthHeaders() });
     if (!r.ok) throw new Error(r.status);
     S = await r.json();
+    scheduleMorningPvCutoffExpiry(S.morning_pv_cutoff);
     ingestStatusSample(S);
     try {
       if (simActive && simPreview) applySimulationOverlay(simPreview.profile, { silent: true });
@@ -2249,6 +2261,9 @@ function connectLiveWs() {
       const payload = JSON.parse(event.data);
       if (!payload || typeof payload !== 'object') return;
       S = { ...S, ...payload };
+      if (Object.hasOwn(payload, 'morning_pv_cutoff')) {
+        scheduleMorningPvCutoffExpiry(S.morning_pv_cutoff);
+      }
       ingestStatusSample(S);
       try {
         if (simActive && simPreview) applySimulationOverlay(simPreview.profile, { silent: true });
@@ -2585,9 +2600,70 @@ function renderPowerStatus(status) {
   }
 }
 
+let morningPvCutoffExpiry = null;
+
+function scheduleMorningPvCutoffExpiry(cutoff) {
+  if (morningPvCutoffExpiry !== null) clearTimeout(morningPvCutoffExpiry);
+  morningPvCutoffExpiry = null;
+  if (!Number.isFinite(cutoff?.expires_in_ms)) return;
+  const timeout = Math.min(2_147_483_647, Math.max(0, cutoff.expires_in_ms));
+  morningPvCutoffExpiry = setTimeout(() => {
+    if (S.morning_pv_cutoff !== cutoff) return;
+    morningPvCutoffExpiry = null;
+    S.morning_pv_cutoff = { status: 'stale' };
+    renderMorningPvCutoff(S.morning_pv_cutoff);
+  }, timeout);
+}
+
+function formatMorningPvKwh(value, comparison) {
+  const options = { maximumFractionDigits: 2 };
+  const rounded = value.toLocaleString('en-AU', options);
+  if (Number.isFinite(comparison) && value !== comparison &&
+      rounded === comparison.toLocaleString('en-AU', options)) {
+    return `${value} kWh`;
+  }
+  return `${rounded} kWh`;
+}
+
+function renderMorningPvCutoff(cutoff) {
+  const summary = new Map([
+    ['off', 'Cutoff off.'],
+    ['manual', 'Paused while operator mode is in control.'],
+    ['stale', 'Waiting for a fresh optimizer decision.'],
+  ]);
+  const verdicts = new Map([
+    ['waiting_for_day', 'Target day unavailable'],
+    ['forecast_unavailable', 'Trusted forecast unavailable'],
+    ['minimum_met', 'Minimum met'],
+    ['new_starts_blocked', 'New starts blocked'],
+    ['continuing', 'New starts blocked · Existing run allowed to continue'],
+  ]);
+  const minimum = cutoff?.minimum_kwh;
+  const ready = cutoff?.status === 'ready' && Number.isFinite(minimum);
+  const policies = document.getElementById('morningPvCutoffPolicies');
+  if (policies) policies.hidden = !ready;
+
+  setTextWithFlash('morningPvCutoffSummary', ready
+    ? `${minimum} kWh minimum`
+    : summary.get(cutoff?.status) ?? 'Waiting for an optimizer decision.');
+
+  function policyText(row) {
+    if (!ready) return '';
+    const forecast = Number.isFinite(row?.forecast_kwh)
+      ? `${formatMorningPvKwh(row.forecast_kwh, minimum)} forecast`
+      : '';
+    return [row?.target_day, forecast, verdicts.get(row?.verdict) ?? 'Waiting for cutoff result']
+      .filter(Boolean).join(' · ');
+  }
+
+  setTextWithFlash('morningPvCutoffDump', policyText(cutoff?.dump));
+  setTextWithFlash('morningPvCutoffSlow', policyText(cutoff?.slow));
+}
+
 function updateOverview() {
   const s = S;
   renderPowerStatus(s.power_status);
+  renderMorningPvCutoff(s.morning_pv_cutoff);
   const forecastNowKw = currentPvForecastKw();
   const staleEl = document.getElementById('staleBanner');
   const age = Number(s?.data_age_seconds);

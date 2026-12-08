@@ -2,9 +2,11 @@
 
 ## Published release and live verification
 
-`2.3.110-haos121` explains two Solar Bypass budget states in the Overview card while keeping the technical reasons in detailed diagnostics and Decision Trace. Installation and an Overview check during normal operation are pending. [Wording, verification and rollback](AI_HANDOVER.md#release-23110-haos121)
+`2.3.111-haos122` adds a read-only **Morning forecast cutoff** card to Overview. It shows the latest completed decision's cutoff evidence for both Morning policies and expires stale evidence in the browser. Installation and a live dashboard check are pending. [Display, verification and rollback](AI_HANDOVER.md#release-23111-haos122)
 
-`2.3.109-haos120` is installed. The 7 December 2026 evening trace reports that runtime and the saved **100 kWh** setting in all 500 decisions. A trusted forecast of 108.41 kWh passed both Morning forecast checks. A naturally low-forecast morning is still needed to verify the cutoff blocks new starts. [Evidence, setup and rollback](AI_HANDOVER.md#release-23109-haos120)
+`2.3.110-haos121` explains two Solar Bypass budget states in the Overview card while keeping the technical reasons in detailed diagnostics and Decision Trace. Installation was verified on 8 December 2026 at 12:50:05 AEDT. An Overview check when either state occurs in normal operation is pending. [Wording, verification and rollback](AI_HANDOVER.md#release-23110-haos121)
+
+`2.3.109-haos120` introduced the Morning cutoff. The 7 December 2026 evening trace reports the saved **100 kWh** setting in all 500 decisions. A trusted forecast of 108.41 kWh passed both Morning forecast checks. The 8 December trace captured both policies running above the cutoff. A naturally low-forecast morning is still needed to verify the cutoff blocks new starts. [Evidence, setup and rollback](AI_HANDOVER.md#release-23109-haos120)
 
 `2.3.108-haos119` packaged the recent Decision Trace download and the morning refill timing extraction. The 500-row JSON supplied on 7 December confirms **Download Recent Trace** works in the operator's Home Assistant browser on `.120`. [Verification and rollback](AI_HANDOVER.md#release-23108-haos119)
 
@@ -12,7 +14,7 @@ The PV curtailment diagnostics extraction from `2.3.107-haos118` is included in 
 
 `2.3.105-haos116` preserves a qualified Solar Bypass PV-only target when Solar Override would select zero. The simulated suite passed 1,937 tests and 1,926 subtests. Three Windows filesystem tests were skipped. Live acceptance of that change still needs a natural daylight refill-budget recovery during a Medium feed-in tariff. [Release receipt](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.105-haos116) · [Handover](AI_HANDOVER.md#release-23105-haos116)
 
-On 4 December 2026 the `.116` trace showed repeated grid import during a negative tariff with Demand Window ON, peaking at 5.648 kW while the price rule lowered PV and battery discharge capability despite a closed import setting. The 4 December 19:16:59 AEDT startup log confirmed installation of `2.3.106-haos117`, which contains the fix now running in `.120`. On 7 December the import target stayed at 0 kW with Demand Window ON and positive prices. The negative-price house-supply check and January Amber bill review remain open. [Incident, verification and rollback](AI_HANDOVER.md#demand-window-house-supply)
+On 4 December 2026 the `.116` trace showed repeated grid import during a negative tariff with Demand Window ON, peaking at 5.648 kW while the price rule lowered PV and battery discharge capability despite a closed import setting. The 4 December 19:16:59 AEDT startup log confirmed installation of `2.3.106-haos117`, which shipped the fix. On 7 December the import target stayed at 0 kW with Demand Window ON and positive prices. The negative-price house-supply check and January Amber bill review remain open. [Incident, verification and rollback](AI_HANDOVER.md#demand-window-house-supply)
 
 The 4 December 08:12 AEDT startup log and 3,985 exported decisions previously confirmed `2.3.104-haos115` at commit `9d6af0e2012abcdf8ddef45ef6b386e338382e20`. Live checks remain open for the Medium export summary, Demand Window write guard and first-cycle fallback recovery deadline. [Previous release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.104-haos115)
 

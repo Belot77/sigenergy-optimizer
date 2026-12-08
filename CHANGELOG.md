@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.111-haos122
+
+- Show the Morning forecast cutoff on Overview using the latest completed decision. The card shows each policy's target solar date, trusted forecast and cutoff result, with states for missing evidence, Manual/Force and a disabled cutoff. The result describes one eligibility check and expires in the browser if status updates stop.
+
 ## 2.3.110-haos121
 
 - Explain in the Overview card when Solar Bypass needs the remaining forecast for the house and battery or is waiting for the recovered forecast budget to hold. The detailed diagnostics and Decision Trace retain both reason codes.
