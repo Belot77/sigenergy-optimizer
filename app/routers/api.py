@@ -618,6 +618,74 @@ def _dashboard_power_status(
     }
 
 
+def _morning_pv_cutoff_status(
+    decision: Decision | None, *, manual_active: bool, poll_interval_seconds: int,
+) -> dict[str, Any]:
+    """Expose the last decision's forecast check without evaluating eligibility."""
+    empty = {
+        "status": "waiting", "minimum_kwh": None, "dump": None, "slow": None,
+        "expires_in_ms": None,
+    }
+    if manual_active:
+        return {**empty, "status": "manual"}
+    if decision is None:
+        return empty
+    try:
+        age = datetime.now(timezone.utc).timestamp() - decision.timestamp.timestamp()
+    except (AttributeError, TypeError, OSError, OverflowError, ValueError):
+        return empty
+    if not math.isfinite(age) or age < 0:
+        return empty
+    max_age = max(45, poll_interval_seconds * 2)
+    if age > max_age:
+        return {**empty, "status": "stale"}
+
+    values = decision.trace_values if isinstance(decision.trace_values, dict) else {}
+    gates = decision.trace_gates if isinstance(decision.trace_gates, dict) else {}
+
+    def finite_kwh(value: Any) -> float | None:
+        return value if type(value) in (int, float) and 0 <= value < math.inf else None
+
+    minimum = finite_kwh(values.get("morning_min_daily_pv_forecast_kwh"))
+    if minimum is None:
+        return empty
+    expires_in_ms = int((max_age - age) * 1000)
+    if minimum == 0:
+        return {**empty, "status": "off", "minimum_kwh": minimum, "expires_in_ms": expires_in_ms}
+
+    def policy(name: str, *, owns_run: bool) -> dict[str, Any]:
+        target_day = values.get(f"morning_{name}_pv_forecast_target_day")
+        forecast = finite_kwh(values.get(f"morning_{name}_daily_pv_forecast_kwh"))
+        passed = gates.get(f"morning_{name}_pv_forecast_floor_passed")
+        continuing = gates.get(f"morning_{name}_pv_forecast_floor_continuing") is True
+        if not isinstance(target_day, str) or not target_day:
+            target_day = None
+            forecast = None
+            verdict = "waiting_for_day"
+        elif passed is False and continuing and owns_run:
+            verdict = "continuing"
+        elif forecast is None or not isinstance(passed, bool):
+            forecast = None
+            verdict = "forecast_unavailable"
+        else:
+            verdict = "minimum_met" if passed else "new_starts_blocked"
+        return {"target_day": target_day, "forecast_kwh": forecast, "verdict": verdict}
+
+    return {
+        "status": "ready",
+        "minimum_kwh": minimum,
+        "expires_in_ms": expires_in_ms,
+        "dump": policy("dump", owns_run=values.get("battery_export_final_owner") == "morning_dump"),
+        "slow": policy(
+            "slow",
+            owns_run=(
+                values.get("ess_charge_limit_owner") == "morning_slow"
+                and gates.get("morning_slow_genuinely_owns_charging") is True
+            ),
+        ),
+    }
+
+
 def _solar_surplus_status(d: Any, *, manual_active: bool) -> dict[str, Any]:
     """Present the optimizer's Solar Surplus evidence without recalculating it."""
     trace_gates = d.trace_gates if d and isinstance(d.trace_gates, dict) else {}
@@ -1128,6 +1196,10 @@ async def get_status(request: Request) -> dict[str, Any]:
         "morning_dump_active": (d.morning_dump_active if d else None) if not manual_active else False,
         "standby_holdoff_active": (d.standby_holdoff_active if d else None) if not manual_active else False,
         "morning_slow_charge_active": (d.morning_slow_charge_active if d else None) if not manual_active else False,
+        "morning_pv_cutoff": _morning_pv_cutoff_status(
+            d, manual_active=manual_active,
+            poll_interval_seconds=getattr(cfg, "poll_interval_seconds", 0),
+        ),
         "evening_export_boost_active": d.evening_export_boost_active if d else None,
         "solar_surplus_bypass": d.solar_surplus_bypass if d else None,
         **solar_surplus_status,
@@ -1665,6 +1737,10 @@ async def ws_status(websocket: WebSocket) -> None:
                     "battery_power_kw": battery_power_kw,
                     "sunrise_soc_target": (d.sunrise_soc_target if d else None) if not manual_active else None,
                     "morning_slow_charge_active": (d.morning_slow_charge_active if d else None) if not manual_active else False,
+                    "morning_pv_cutoff": _morning_pv_cutoff_status(
+                        d, manual_active=manual_active,
+                        poll_interval_seconds=getattr(opt.cfg, "poll_interval_seconds", 0),
+                    ),
                     "solar_surplus_bypass": d.solar_surplus_bypass if d else None,
                     **solar_surplus_status,
                     "outcome_reason": outcome_reason,

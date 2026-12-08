@@ -102,10 +102,142 @@ class DashboardPowerStatusTests(unittest.IsolatedAsyncioTestCase):
         for key in (
             "power_status", "sigenergy_mode", "export_limit", "import_limit",
             "ess_charge_limit", "ess_discharge_limit", "grid_export_power_kw", "grid_import_power_kw",
-            "battery_power_sensor_kw", "battery_power_kw", "outcome_reason",
+            "battery_power_sensor_kw", "battery_power_kw", "outcome_reason", "morning_pv_cutoff",
         ):
             self.assertEqual(rest[key], frame[key], key)
         return rest
+
+    def _seed_morning_cutoff(self) -> Decision:
+        decision = self.opt.last_decision
+        decision.timestamp = NOW
+        decision.trace_values.update(
+            morning_min_daily_pv_forecast_kwh=100.0,
+            morning_dump_pv_forecast_target_day="2026-01-16",
+            morning_dump_daily_pv_forecast_kwh=99.9999,
+            morning_slow_pv_forecast_target_day="2026-01-15",
+            morning_slow_daily_pv_forecast_kwh=100.0,
+        )
+        decision.trace_gates.update(
+            morning_dump_pv_forecast_floor_passed=False,
+            morning_dump_pv_forecast_floor_continuing=False,
+            morning_slow_pv_forecast_floor_passed=True,
+            morning_slow_pv_forecast_floor_continuing=False,
+        )
+        return decision
+
+    async def test_morning_cutoff_reports_each_target_day_and_recorded_verdict(self) -> None:
+        decision = self._seed_morning_cutoff()
+        decision.timestamp = NOW - timedelta(seconds=10)
+        self.opt.last_state.forecast_today_kwh = 157.31
+
+        status = await self._status()
+
+        self.assertEqual(status["morning_pv_cutoff"], {
+            "status": "ready",
+            "minimum_kwh": 100.0,
+            "expires_in_ms": 50_000,
+            "dump": {
+                "target_day": "2026-01-16",
+                "forecast_kwh": 99.9999,
+                "verdict": "new_starts_blocked",
+            },
+            "slow": {
+                "target_day": "2026-01-15",
+                "forecast_kwh": 100.0,
+                "verdict": "minimum_met",
+            },
+        })
+        self.assertIs(status["morning_dump_active"], False)
+        self.assertIs(status["morning_slow_charge_active"], False)
+
+    async def test_morning_cutoff_continuation_requires_matching_ownership(self) -> None:
+        decision = self._seed_morning_cutoff()
+        decision.morning_dump_active = True
+        decision.morning_slow_charge_active = True
+        decision.trace_values.update(
+            battery_export_final_owner="morning_dump",
+            ess_charge_limit_owner="morning_slow",
+            morning_slow_daily_pv_forecast_kwh=None,
+        )
+        decision.trace_gates.update(
+            morning_dump_pv_forecast_floor_continuing=True,
+            morning_slow_pv_forecast_floor_passed=False,
+            morning_slow_pv_forecast_floor_continuing=True,
+            morning_slow_genuinely_owns_charging=True,
+        )
+
+        continuing = (await self._status())["morning_pv_cutoff"]
+        self.assertEqual(continuing["dump"]["verdict"], "continuing")
+        self.assertEqual(continuing["slow"]["verdict"], "continuing")
+        self.assertIsNone(continuing["slow"]["forecast_kwh"])
+
+        decision.trace_values["battery_export_final_owner"] = "evening_boost"
+        decision.trace_gates["morning_slow_genuinely_owns_charging"] = False
+        stopped = (await self._status())["morning_pv_cutoff"]
+        self.assertEqual(stopped["dump"]["verdict"], "new_starts_blocked")
+        self.assertEqual(stopped["slow"]["verdict"], "forecast_unavailable")
+
+    async def test_morning_cutoff_distinguishes_missing_evidence_and_disabled_floor(self) -> None:
+        decision = self._seed_morning_cutoff()
+        decision.trace_values.update(
+            morning_dump_pv_forecast_target_day=None,
+            morning_dump_daily_pv_forecast_kwh=None,
+            morning_slow_daily_pv_forecast_kwh=None,
+        )
+        decision.trace_gates["morning_slow_pv_forecast_floor_passed"] = False
+
+        cutoff = (await self._status())["morning_pv_cutoff"]
+        self.assertEqual(cutoff["dump"], {
+            "target_day": None, "forecast_kwh": None, "verdict": "waiting_for_day",
+        })
+        self.assertEqual(cutoff["slow"], {
+            "target_day": "2026-01-15", "forecast_kwh": None, "verdict": "forecast_unavailable",
+        })
+
+        decision.trace_values["morning_min_daily_pv_forecast_kwh"] = 0.0
+        self.assertEqual((await self._status())["morning_pv_cutoff"], {
+            "status": "off", "minimum_kwh": 0.0, "expires_in_ms": 60_000,
+            "dump": None, "slow": None,
+        })
+
+        self.opt._last_decision = None
+        self.assertEqual((await self._status())["morning_pv_cutoff"], {
+            "status": "waiting", "minimum_kwh": None, "expires_in_ms": None,
+            "dump": None, "slow": None,
+        })
+
+    async def test_morning_cutoff_age_uses_decision_and_site_poll_setting(self) -> None:
+        decision = self._seed_morning_cutoff()
+        self.opt.cfg.poll_interval_seconds = 40
+        self.opt.last_state.timestamp = NOW
+        self.opt._last_cycle_completed = NOW
+        decision.timestamp = NOW - timedelta(seconds=80)
+
+        boundary = (await self._status())["morning_pv_cutoff"]
+        self.assertEqual(boundary["status"], "ready")
+        self.assertEqual(boundary["expires_in_ms"], 0)
+
+        for timestamp, expected in (
+            (NOW - timedelta(seconds=81), "stale"),
+            (NOW + timedelta(seconds=1), "waiting"),
+            (None, "waiting"),
+        ):
+            with self.subTest(timestamp=timestamp):
+                decision.timestamp = timestamp
+                self.assertEqual((await self._status())["morning_pv_cutoff"], {
+                    "status": expected, "minimum_kwh": None, "expires_in_ms": None,
+                    "dump": None, "slow": None,
+                })
+
+    async def test_morning_cutoff_suppresses_automated_evidence_for_operator_modes(self) -> None:
+        self._seed_morning_cutoff()
+        for mode in (self.opt.cfg.manual_option, self.opt.cfg.full_export_option):
+            with self.subTest(mode=mode):
+                self.opt._manual_mode_override = mode
+                self.assertEqual((await self._status())["morning_pv_cutoff"], {
+                    "status": "manual", "minimum_kwh": None, "expires_in_ms": None,
+                    "dump": None, "slow": None,
+                })
 
     def _assert_row(self, status, name, target, source, limit, limit_status, power, power_status):
         self.assertEqual(

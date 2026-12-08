@@ -11,11 +11,11 @@ const scriptMatch = template.match(/<script>\r?\n(\/\/ ------ State[^\n]*\n[\s\S
 assert.ok(scriptMatch, 'Expected the dashboard state script in templates/index.html');
 const script = new Script(scriptMatch[1], { filename: 'templates/index.html' });
 
-function openDashboard() {
+function openDashboard(timerOverrides = {}) {
   const noop = () => {};
   const classList = { add: noop, remove: noop, toggle: noop, contains: () => false };
   const style = { setProperty: noop, removeProperty: noop };
-  const ids = /^(?:power-|powerStatusAge$|reasonBar$|lbl-gBattFlow$|nowFlow$|modeSelect$|emsMode$|expLim$|impLim$|pvMax$|essChgLim$|essDchLim$|haCtrl$|wsDot$|solarPolicySummary$|solarFailReason$)/;
+  const ids = /^(?:power-|powerStatusAge$|reasonBar$|lbl-gBattFlow$|nowFlow$|modeSelect$|emsMode$|expLim$|impLim$|pvMax$|essChgLim$|essDchLim$|haCtrl$|wsDot$|solarPolicySummary$|solarFailReason$|morningPvCutoff(?:Summary|Policies|Dump|Slow)$)/;
   const elements = new Map([...template.matchAll(/\bid="([^"]+)"/g)]
     .map(([, id]) => id)
     .filter(id => ids.test(id))
@@ -24,6 +24,7 @@ function openDashboard() {
   let response;
   let socket;
   const context = {
+    ...timerOverrides,
     document: { getElementById: id => elements.get(id), documentElement: { classList } },
     window: { location: { href: 'http://test.invalid/', protocol: 'http:' } },
     URL,
@@ -173,4 +174,155 @@ test('Active and operator-owned Solar status take precedence over budget wording
   });
   assert.match(summary.textContent, /^Operator mode owns control \(Manual\)/);
   assert.equal(detail.textContent, 'Operator mode owns control');
+});
+
+test('Morning cutoff shows the stored result for each target date over REST and WebSocket', async () => {
+  const dashboard = openDashboard();
+  const summary = dashboard.elements.get('morningPvCutoffSummary');
+  const policies = dashboard.elements.get('morningPvCutoffPolicies');
+  const dump = dashboard.elements.get('morningPvCutoffDump');
+  const slow = dashboard.elements.get('morningPvCutoffSlow');
+  await dashboard.poll({
+    outcome_reason: 'Import blocked, demand window',
+    morning_pv_cutoff: {
+      status: 'ready',
+      minimum_kwh: 100,
+      dump: { target_day: '2026-12-09', forecast_kwh: 89.0113, verdict: 'new_starts_blocked' },
+      slow: { target_day: '2026-12-08', forecast_kwh: 100, verdict: 'minimum_met' },
+    },
+  });
+  assert.equal(policies.hidden, false);
+  assert.equal(summary.textContent, '100 kWh minimum');
+  assert.equal(dump.textContent, '2026-12-09 · 89.01 kWh forecast · New starts blocked');
+  assert.equal(slow.textContent, '2026-12-08 · 100 kWh forecast · Minimum met');
+  assert.equal(dashboard.elements.get('reasonBar').textContent, 'Control summary: Import blocked, demand window');
+
+  dashboard.receive({
+    morning_pv_cutoff: {
+      status: 'ready',
+      minimum_kwh: 100,
+      dump: { target_day: null, forecast_kwh: null, verdict: 'waiting_for_day' },
+      slow: { target_day: '2026-12-08', forecast_kwh: 99.999, verdict: 'continuing' },
+    },
+  });
+  assert.equal(dump.textContent, 'Target day unavailable');
+  assert.equal(slow.textContent, '2026-12-08 · 99.999 kWh forecast · New starts blocked · Existing run allowed to continue');
+
+  dashboard.receive({
+    morning_pv_cutoff: {
+      status: 'ready',
+      minimum_kwh: 100,
+      dump: { target_day: '2026-12-09', forecast_kwh: 99.999, verdict: 'new_starts_blocked' },
+      slow: { target_day: '2026-12-08', forecast_kwh: null, verdict: 'forecast_unavailable' },
+    },
+  });
+  assert.equal(dump.textContent, '2026-12-09 · 99.999 kWh forecast · New starts blocked');
+  assert.equal(slow.textContent, '2026-12-08 · Trusted forecast unavailable');
+});
+
+test('Morning cutoff hides retained forecasts when its status becomes unavailable, stale, manual, or off', async () => {
+  const dashboard = openDashboard();
+  const summary = dashboard.elements.get('morningPvCutoffSummary');
+  const policies = dashboard.elements.get('morningPvCutoffPolicies');
+  const dump = dashboard.elements.get('morningPvCutoffDump');
+  const slow = dashboard.elements.get('morningPvCutoffSlow');
+  const ready = {
+    status: 'ready',
+    minimum_kwh: 100,
+    dump: { target_day: '2026-12-09', forecast_kwh: 89, verdict: 'new_starts_blocked' },
+    slow: { target_day: '2026-12-08', forecast_kwh: 103, verdict: 'minimum_met' },
+  };
+  await dashboard.poll({});
+  assert.equal(policies.hidden, true);
+  assert.equal(summary.textContent, 'Waiting for an optimizer decision.');
+
+  for (const [status, minimum_kwh, expected] of [
+    ['stale', null, 'Waiting for a fresh optimizer decision.'],
+    ['manual', null, 'Paused while operator mode is in control.'],
+    ['off', 0, 'Cutoff off.'],
+    ['waiting', null, 'Waiting for an optimizer decision.'],
+  ]) {
+    dashboard.receive({ morning_pv_cutoff: ready });
+    assert.equal(policies.hidden, false);
+    assert.equal(summary.textContent, '100 kWh minimum');
+
+    dashboard.receive({ morning_pv_cutoff: { status, minimum_kwh, dump: null, slow: null } });
+    assert.equal(policies.hidden, true);
+    assert.equal(summary.textContent, expected);
+    assert.equal(dump.textContent, '');
+    assert.equal(slow.textContent, '');
+  }
+
+  dashboard.receive({ morning_pv_cutoff: ready });
+  assert.equal(policies.hidden, false);
+  await dashboard.poll({});
+  assert.equal(policies.hidden, true);
+  assert.equal(summary.textContent, 'Waiting for an optimizer decision.');
+});
+
+test('Morning cutoff expires without another packet and ignores an obsolete expiry callback', async () => {
+  const timers = new Map();
+  let nextHandle = 0;
+  let now = Date.now();
+  const dashboard = openDashboard({
+    Date: class extends Date {
+      static now() { return now; }
+    },
+    setTimeout(callback, delay) {
+      const handle = ++nextHandle;
+      timers.set(handle, { callback, due: now + delay });
+      return handle;
+    },
+    clearTimeout(handle) {
+      timers.delete(handle);
+    },
+  });
+  const summary = dashboard.elements.get('morningPvCutoffSummary');
+  const policies = dashboard.elements.get('morningPvCutoffPolicies');
+  const dump = dashboard.elements.get('morningPvCutoffDump');
+  const slow = dashboard.elements.get('morningPvCutoffSlow');
+  const cutoff = {
+    status: 'ready',
+    minimum_kwh: 100,
+    expires_in_ms: 2000,
+    dump: { target_day: '2026-12-09', forecast_kwh: 89, verdict: 'new_starts_blocked' },
+    slow: { target_day: '2026-12-08', forecast_kwh: 103, verdict: 'minimum_met' },
+  };
+
+  await dashboard.poll({ morning_pv_cutoff: cutoff });
+  assert.equal(policies.hidden, false);
+  assert.equal(timers.size, 1);
+  const [[initialHandle, initial]] = timers;
+  assert.equal(initial.due, now + 2000);
+  dashboard.receive({ outcome_reason: 'Import blocked, demand window' });
+  assert.equal(timers.get(initialHandle), initial);
+  timers.delete(initialHandle);
+  now = initial.due;
+  initial.callback();
+  assert.equal(summary.textContent, 'Waiting for a fresh optimizer decision.');
+  assert.equal(policies.hidden, true);
+  assert.equal(dump.textContent, '');
+  assert.equal(slow.textContent, '');
+
+  await dashboard.poll({ morning_pv_cutoff: cutoff });
+  assert.equal(timers.size, 1);
+  const [[obsoleteHandle, obsolete]] = timers;
+  dashboard.receive({
+    morning_pv_cutoff: { ...cutoff, minimum_kwh: 95, expires_in_ms: 5000 },
+  });
+  assert.equal(timers.has(obsoleteHandle), false);
+  assert.equal(timers.size, 1);
+  const [[latestHandle, latest]] = timers;
+  assert.equal(latest.due, now + 5000);
+  now = obsolete.due;
+  obsolete.callback();
+  assert.equal(summary.textContent, '95 kWh minimum');
+  assert.equal(policies.hidden, false);
+  timers.delete(latestHandle);
+  now = latest.due;
+  latest.callback();
+  assert.equal(summary.textContent, 'Waiting for a fresh optimizer decision.');
+  assert.equal(policies.hidden, true);
+  assert.equal(dump.textContent, '');
+  assert.equal(slow.textContent, '');
 });
