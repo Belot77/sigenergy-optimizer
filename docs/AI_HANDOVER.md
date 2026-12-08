@@ -1,8 +1,16 @@
 # SigEnergy Optimizer AI Handover
 
+## Release 2.3.111-haos122
+
+The **Morning forecast cutoff** card on Overview shows the saved minimum, target solar date, trusted full-day forecast and cutoff result from the latest completed decision for Morning Dump and Morning Slow Charge. It gives separate states for missing or stale evidence, Manual/Force and a disabled cutoff. The browser expires the result if status updates stop.
+
+The card describes one eligibility check. Use Decision Trace for the final policy owner and Power Status for the Home Assistant readback and measured power. Installation is pending. After installing, compare the Overview card with a recent decision and keep the natural below-cutoff morning on the live watch list. [Open live control checks](ROADMAP.md)
+
+To roll back, restore the pre-update add-on backup or use `2.3.110-haos121`, source `07fa8e6dbf83884a1816c12fd884e9b8b4f691c9` and OCI index `sha256:5612bade1417e1392e02fc76c48f3bcaca839898ecf1e5410be2d8d0ba0a43bd`. [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.110-haos121)
+
 ## Release 2.3.110-haos121
 
-The **Solar Surplus Diagnostics** card on Overview now gives plain-English messages for two inactive Solar Bypass states. Installation is pending.
+The **Solar Surplus Diagnostics** card on Overview gives plain-English messages for two inactive Solar Bypass states. The 8 December 2026 startup at 12:50:05 AEDT confirms `2.3.110-haos121` and source `07fa8e6dbf83884a1816c12fd884e9b8b4f691c9`. The first successful application was recorded at 12:50:15 AEDT.
 
 - `energy_budget_not_positive` displays “Solar Bypass paused. The remaining forecast is needed for the house and battery.”
 - `aggregate_budget_reentry_qualifying` displays “Solar Bypass is waiting for the recovered forecast budget to hold.”
@@ -13,7 +21,7 @@ To roll back, restore the pre-update add-on backup or use `2.3.109-haos120`, sou
 
 ## Release 2.3.109-haos120
 
-The operator reported installing `.120`. The 7 December 2026 **Download Recent Trace** JSON contains 500 valid decisions from 18:08:28 to 18:46:56 AEDT. Every row reports runtime `2.3.109-haos120`, and all 500 applications report success. The latest supplied startup log with a source commit is for `.117`.
+The operator reported installing `.120`. The 7 December 2026 **Download Recent Trace** JSON contains 500 valid decisions from 18:08:28 to 18:46:56 AEDT. Every row reports runtime `2.3.109-haos120`, and all 500 applications report success.
 
 The same trace shows trusted Demand Window ON and a 0 kW import target in all 500 decisions. Measured import ranged from 0 to 0.376 kW. Import prices were positive throughout. The negative-price house-supply check remains on the live watch list. The operator is staying on the demand tariff and will check the January 2027 Amber bill. [Demand Window house-supply check](#demand-window-house-supply)
 
@@ -25,17 +33,17 @@ A positive setting requires a trusted full-day forecast for the policy's target 
 
 Forecast Today can qualify by a recent Home Assistant report from the current site-local date. Complete detailed forecast periods for the target day can corroborate an older, valid report. A complete series that disagrees with the reported total blocks admission. The optimizer evaluates the gate in its regular cycles.
 
-All 500 decisions in the 7 December evening trace used the saved 100 kWh setting and passed both forecast gates with a trusted full-day forecast of 108.41 kWh. Both Morning policies were inactive in that capture. Morning-window admission still needs live evidence.
+All 500 decisions in the 7 December evening trace used the saved 100 kWh setting and passed both forecast gates with a trusted full-day forecast of 108.41 kWh. Both Morning policies were inactive in that capture. The 8 December `.120` trace then captured both Morning policies running above the cutoff in their normal windows. The natural below-cutoff morning check remains open.
 
 - **Monitor-only.** In Decision Trace, compare the `morning_*_pv_forecast_floor_*` fields with the configured minimum and Morning ownership.
 - **Dry-run.** Compare enabled snapshots below, at, and above 100 kWh, and unavailable or untrusted evidence. Confirm the threshold admits a qualifying fresh start at equality and that 0 restores the previous eligibility path.
-- **Live Automated.** Keep the trial at 100 kWh and export a **24 Hour Trace** after both Morning windows finish on a day with a trusted forecast below the cutoff. Check both floor results, continuation flags and final owners for fresh starts. On a later qualifying morning at or above the cutoff, compare the Morning decision with the Home Assistant limits and measured power.
+- **Live Automated.** Keep the trial at 100 kWh and export a **24 Hour Trace** after both Morning windows finish on a day with a trusted forecast below the cutoff. Check both floor results, continuation flags and final owners for fresh starts. Compare the Morning decision with the Home Assistant limits and measured power.
 
 To roll back the build, restore the pre-update add-on backup or use immutable `2.3.108-haos119`, source `3d8093ab87e18023b90c5ae01ac851aa278b4893` and OCI index `sha256:2b00141c0bf681540e89ea892c5eaebec08e1dd8e100549d980accefcfdcf5f0`. [Control contract](CONTROL_CONTRACT.md#morning-minimum-pv-forecast) · [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.108-haos119)
 
 ## Release 2.3.108-haos119
 
-These changes shipped in `.119` and are included in the installed `.120`.
+These changes shipped in `.119` and were verified on `.120`.
 
 ### Recent Decision Trace download
 
