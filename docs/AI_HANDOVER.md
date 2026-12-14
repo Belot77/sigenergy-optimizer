@@ -1,5 +1,11 @@
 # SigEnergy Optimizer AI Handover
 
+## Unreleased Solcast forecast helpers
+
+`app/forecast_utils.py` handles Solcast period normalization, local-day coverage, and window energy totals. The optimizer supplies the configured period length and site timezone and retains forecast trust, policy selection, and actuator application. The extraction preserves the one-second gap and coverage tolerances, the window's inclusive start and exclusive end, and the existing daylight-saving treatment.
+
+The focused offline suite passed 150 tests and 221 subtests. Independent comparisons against `.122` matched 12,847 outcomes across normalization, coverage, and energy totals, including 23-, 24-, and 25-hour local days. The full Windows run recorded 1,960 passes, three skips, and one intermittent failure in the selector activation test. The same test failed on `.122` when two wall-clock reads returned identical timestamps. Revert the extraction commit to restore the inline helpers.
+
 ## Release 2.3.111-haos122
 
 The **Morning forecast cutoff** card on Overview shows the saved minimum, target solar date, trusted full-day forecast and cutoff result from the latest completed decision for Morning Dump and Morning Slow Charge. It gives separate states for missing or stale evidence, Manual/Force and a disabled cutoff. The browser expires the result if status updates stop.

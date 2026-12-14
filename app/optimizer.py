@@ -35,6 +35,9 @@ from .forecast_utils import (
     forecast_entity_candidates,
     forecast_entry_time,
     forecast_entry_value,
+    normalize_solcast_detailed_forecast,
+    solcast_detailed_forecast_covers,
+    solcast_detailed_forecast_energy_for_window,
 )
 from .ha_client import HAClient
 from .import_topup_ledger import ImportTopupLedger
@@ -11693,53 +11696,9 @@ class SigEnergyOptimizer:
         self,
         forecasts: object,
     ) -> Optional[list[tuple[float, float]]]:
-        """Validate ordered Solcast periods and return ``(start_ts, pv_kw)``."""
-        if not isinstance(forecasts, list) or not forecasts:
-            return None
-        try:
-            period_seconds = float(self.cfg.solcast_forecast_period_hours) * 3600.0
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if not math.isfinite(period_seconds) or period_seconds <= 0.0:
-            return None
-
-        normalized: list[tuple[float, float]] = []
-        previous_start_ts: Optional[float] = None
-        for forecast in forecasts:
-            if not isinstance(forecast, dict):
-                return None
-            raw_start = forecast.get("period_start")
-            raw_pv = forecast.get("pv_estimate")
-            if not isinstance(raw_start, str) or not raw_start.strip():
-                return None
-            if isinstance(raw_pv, bool):
-                return None
-            try:
-                period_start = datetime.fromisoformat(
-                    raw_start.replace("Z", "+00:00")
-                )
-                if period_start.tzinfo is None or period_start.utcoffset() is None:
-                    return None
-                start_ts = period_start.timestamp()
-                pv_kw = float(raw_pv)
-            except (TypeError, ValueError, OverflowError):
-                return None
-            if (
-                not math.isfinite(start_ts)
-                or not math.isfinite(pv_kw)
-                or pv_kw < 0.0
-            ):
-                return None
-            if previous_start_ts is not None and not math.isclose(
-                start_ts - previous_start_ts,
-                period_seconds,
-                rel_tol=0.0,
-                abs_tol=1.0,
-            ):
-                return None
-            normalized.append((start_ts, pv_kw))
-            previous_start_ts = start_ts
-        return normalized
+        return normalize_solcast_detailed_forecast(
+            forecasts, period_hours=self.cfg.solcast_forecast_period_hours,
+        )
 
     def _detailed_forecast_covers(
         self,
@@ -11747,40 +11706,9 @@ class SigEnergyOptimizer:
         start_ts: float,
         end_ts: float,
     ) -> bool:
-        """Return whether continuous normalized periods cover one local-day window."""
-        if not forecasts:
-            return False
-        try:
-            period_seconds = float(self.cfg.solcast_forecast_period_hours) * 3600.0
-            start_ts = float(start_ts)
-            end_ts = float(end_ts)
-        except (TypeError, ValueError, OverflowError):
-            return False
-        if (
-            not math.isfinite(period_seconds)
-            or period_seconds <= 0.0
-            or not math.isfinite(start_ts)
-            or not math.isfinite(end_ts)
-            or end_ts <= start_ts
-        ):
-            return False
-        try:
-            start_day = datetime.fromtimestamp(start_ts, tz=self._tz).date()
-            end_day = datetime.fromtimestamp(
-                end_ts - min(1.0, period_seconds / 2.0),
-                tz=self._tz,
-            ).date()
-        except (OSError, OverflowError, ValueError):
-            return False
-        if start_day != end_day:
-            return False
-
-        tolerance_seconds = 1.0
-        coverage_start = forecasts[0][0]
-        coverage_end = forecasts[-1][0] + period_seconds
-        return bool(
-            coverage_start <= start_ts + tolerance_seconds
-            and coverage_end >= end_ts - tolerance_seconds
+        return solcast_detailed_forecast_covers(
+            forecasts, start_ts, end_ts,
+            period_hours=self.cfg.solcast_forecast_period_hours, tz=self._tz,
         )
 
     def _refill_timing_assessment(
@@ -11934,19 +11862,10 @@ class SigEnergyOptimizer:
         start_ts: float,
         end_ts: float,
     ) -> Optional[float]:
-        """Return forecast energy only for a complete, continuous local-day window."""
-        normalized = self._normalize_detailed_forecast(forecasts)
-        if not self._detailed_forecast_covers(normalized, start_ts, end_ts):
-            return None
-        if normalized is None:
-            return None
-        period_hours = float(self.cfg.solcast_forecast_period_hours)
-        total_kwh = sum(
-            pv_kw * period_hours
-            for period_start_ts, pv_kw in normalized
-            if start_ts <= period_start_ts < end_ts
+        return solcast_detailed_forecast_energy_for_window(
+            forecasts, start_ts, end_ts,
+            period_hours=self.cfg.solcast_forecast_period_hours, tz=self._tz,
         )
-        return total_kwh if math.isfinite(total_kwh) and total_kwh >= 0.0 else None
 
     def _productive_solar_end_ts(
         self,
