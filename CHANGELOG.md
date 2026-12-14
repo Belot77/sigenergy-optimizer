@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.112-haos123
+
+- Move Solcast detailed forecast validation, local-day coverage checks, and energy totals into the forecast utility module with the existing results and control decisions.
+
 ## 2.3.111-haos122
 
 - Show the Morning forecast cutoff on Overview using the latest completed decision. The card shows each policy's target solar date, trusted forecast and cutoff result, with states for missing evidence, Manual/Force and a disabled cutoff. The result describes one eligibility check and expires in the browser if status updates stop.

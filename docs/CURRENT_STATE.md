@@ -2,7 +2,9 @@
 
 ## Published release and live verification
 
-`2.3.111-haos122` adds a read-only **Morning forecast cutoff** card to Overview. It shows the latest completed decision's cutoff evidence for both Morning policies and expires stale evidence in the browser. Installation and a live dashboard check are pending. [Display, verification and rollback](AI_HANDOVER.md#release-23111-haos122)
+`2.3.112-haos123` packages the Solcast forecast-helper extraction. The existing period validation, local-day coverage and energy totals now live in the forecast utility module. Installation remains an operator step. [Verification and rollback](AI_HANDOVER.md#release-23112-haos123)
+
+`2.3.111-haos122` added a read-only **Morning forecast cutoff** card to Overview. The 11 December capture showed the expected cutoff result for both Morning policies and the 13 December trace confirmed the release was installed. The below-cutoff morning remains on the live watch list. [Display, verification and rollback](AI_HANDOVER.md#release-23111-haos122)
 
 `2.3.110-haos121` explains two Solar Bypass budget states in the Overview card while keeping the technical reasons in detailed diagnostics and Decision Trace. Installation was verified on 8 December 2026 at 12:50:05 AEDT. An Overview check when either state occurs in normal operation is pending. [Wording, verification and rollback](AI_HANDOVER.md#release-23110-haos121)
 

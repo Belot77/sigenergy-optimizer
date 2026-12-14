@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, tzinfo
+import math
 from typing import Any
 
 
@@ -182,3 +184,123 @@ def extract_forecast_entries(
     if diagnostics is not None and not best_entries:
         diagnostics["failure_reason"] = "no forecast entries contained both a supported time key and value key"
     return best_entries
+
+
+def normalize_solcast_detailed_forecast(
+    forecasts: object, *, period_hours: float,
+) -> list[tuple[float, float]] | None:
+    """Validate ordered Solcast periods and return ``(start_ts, pv_kw)``."""
+    if not isinstance(forecasts, list) or not forecasts:
+        return None
+    try:
+        period_seconds = float(period_hours) * 3600.0
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(period_seconds) or period_seconds <= 0.0:
+        return None
+
+    normalized: list[tuple[float, float]] = []
+    previous_start_ts: float | None = None
+    for forecast in forecasts:
+        if not isinstance(forecast, dict):
+            return None
+        raw_start = forecast.get("period_start")
+        raw_pv = forecast.get("pv_estimate")
+        if not isinstance(raw_start, str) or not raw_start.strip():
+            return None
+        if isinstance(raw_pv, bool):
+            return None
+        try:
+            period_start = datetime.fromisoformat(
+                raw_start.replace("Z", "+00:00")
+            )
+            if period_start.tzinfo is None or period_start.utcoffset() is None:
+                return None
+            start_ts = period_start.timestamp()
+            pv_kw = float(raw_pv)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if (
+            not math.isfinite(start_ts)
+            or not math.isfinite(pv_kw)
+            or pv_kw < 0.0
+        ):
+            return None
+        if previous_start_ts is not None and not math.isclose(
+            start_ts - previous_start_ts,
+            period_seconds,
+            rel_tol=0.0,
+            abs_tol=1.0,
+        ):
+            return None
+        normalized.append((start_ts, pv_kw))
+        previous_start_ts = start_ts
+    return normalized
+
+
+def solcast_detailed_forecast_covers(
+    forecasts: list[tuple[float, float]] | None,
+    start_ts: float,
+    end_ts: float,
+    *,
+    period_hours: float,
+    tz: tzinfo,
+) -> bool:
+    """Return whether continuous normalized periods cover one local-day window."""
+    if not forecasts:
+        return False
+    try:
+        period_seconds = float(period_hours) * 3600.0
+        start_ts = float(start_ts)
+        end_ts = float(end_ts)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if (
+        not math.isfinite(period_seconds)
+        or period_seconds <= 0.0
+        or not math.isfinite(start_ts)
+        or not math.isfinite(end_ts)
+        or end_ts <= start_ts
+    ):
+        return False
+    try:
+        start_day = datetime.fromtimestamp(start_ts, tz=tz).date()
+        end_day = datetime.fromtimestamp(
+            end_ts - min(1.0, period_seconds / 2.0),
+            tz=tz,
+        ).date()
+    except (OSError, OverflowError, ValueError):
+        return False
+    if start_day != end_day:
+        return False
+
+    tolerance_seconds = 1.0
+    coverage_start = forecasts[0][0]
+    coverage_end = forecasts[-1][0] + period_seconds
+    return bool(
+        coverage_start <= start_ts + tolerance_seconds
+        and coverage_end >= end_ts - tolerance_seconds
+    )
+
+
+def solcast_detailed_forecast_energy_for_window(
+    forecasts: object,
+    start_ts: float,
+    end_ts: float,
+    *,
+    period_hours: float,
+    tz: tzinfo,
+) -> float | None:
+    """Return forecast energy only for a complete, continuous local-day window."""
+    normalized = normalize_solcast_detailed_forecast(forecasts, period_hours=period_hours)
+    if normalized is None or not solcast_detailed_forecast_covers(
+        normalized, start_ts, end_ts, period_hours=period_hours, tz=tz,
+    ):
+        return None
+    period_hours = float(period_hours)
+    total_kwh = sum(
+        pv_kw * period_hours
+        for period_start_ts, pv_kw in normalized
+        if start_ts <= period_start_ts < end_ts
+    )
+    return total_kwh if math.isfinite(total_kwh) and total_kwh >= 0.0 else None

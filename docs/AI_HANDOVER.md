@@ -1,10 +1,18 @@
 # SigEnergy Optimizer AI Handover
 
+## Release 2.3.112-haos123
+
+`app/forecast_utils.py` handles Solcast period normalization, local-day coverage, and window energy totals. The optimizer supplies the configured period length and site timezone and retains forecast trust, policy selection, and actuator application. The extraction preserves the one-second gap and coverage tolerances, the window's inclusive start and exclusive end, and the existing daylight-saving treatment.
+
+The focused offline suite passed 150 tests and 221 subtests. Two independent comparisons against `.122` matched 12,847 and 22,272 outcomes across normalization, coverage, and energy totals, including 23-, 24-, and 25-hour local days. The full Windows run recorded 1,960 passes, three skips, and one intermittent failure in the selector activation test. The same test failed on `.122` when two wall-clock reads returned identical timestamps.
+
+After installing, check the startup runtime signature for `2.3.112-haos123`. The existing live checks for Morning forecast admission, Solar Bypass, and the Demand Window are listed in [the roadmap](ROADMAP.md). To roll back, restore the pre-update add-on backup or use `2.3.111-haos122`, source `b204f02a9700e84ee15ee656ee042e8315fb092b` and OCI index `sha256:a41e70b52f09de6836a5b2506ae19c96ab8f9999976a1cba04437e7007c11fe0`. [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.111-haos122)
+
 ## Release 2.3.111-haos122
 
 The **Morning forecast cutoff** card on Overview shows the saved minimum, target solar date, trusted full-day forecast and cutoff result from the latest completed decision for Morning Dump and Morning Slow Charge. It gives separate states for missing or stale evidence, Manual/Force and a disabled cutoff. The browser expires the result if status updates stop.
 
-The card describes one eligibility check. Use Decision Trace for the final policy owner and Power Status for the Home Assistant readback and measured power. Installation is pending. After installing, compare the Overview card with a recent decision and keep the natural below-cutoff morning on the live watch list. [Open live control checks](ROADMAP.md)
+The card describes one eligibility check. Use Decision Trace for the final policy owner and Power Status for the Home Assistant readback and measured power. The 11 December Overview capture showed the 100 kWh minimum and a 151.26 kWh qualifying forecast for both policies. The 13 December decision trace confirmed `.122` was in use. Keep the natural below-cutoff morning on the live watch list. [Open live control checks](ROADMAP.md)
 
 To roll back, restore the pre-update add-on backup or use `2.3.110-haos121`, source `07fa8e6dbf83884a1816c12fd884e9b8b4f691c9` and OCI index `sha256:5612bade1417e1392e02fc76c48f3bcaca839898ecf1e5410be2d8d0ba0a43bd`. [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.110-haos121)
 
