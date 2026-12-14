@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.3.112-haos123
 
 - Move Solcast detailed forecast validation, local-day coverage checks, and energy totals into the forecast utility module with the existing results and control decisions.
 
