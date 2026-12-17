@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.113-haos124
+
+- Move battery time estimates and import and export status messages into `app/control_status.py`, preserving the displayed wording and the order in which reasons take priority.
+
 ## 2.3.112-haos123
 
 - Move Solcast detailed forecast validation, local-day coverage checks, and energy totals into the forecast utility module with the existing results and control decisions.

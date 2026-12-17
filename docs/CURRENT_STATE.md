@@ -2,7 +2,9 @@
 
 ## Published release and live verification
 
-`2.3.112-haos123` packages the Solcast forecast-helper extraction. The existing period validation, local-day coverage and energy totals now live in the forecast utility module. Installation remains an operator step. [Verification and rollback](AI_HANDOVER.md#release-23112-haos123)
+`2.3.113-haos124` moves battery time estimates and import and export explanations into a status module. The operator can verify the runtime signature and compare the Control Summary with the same cycle in Decision Trace and Power Status after installation. [Verification and rollback](AI_HANDOVER.md#release-23113-haos124)
+
+`2.3.112-haos123` moved Solcast period validation, local-day coverage and energy totals into the forecast utility module. The 14 December startup log confirmed the installed runtime and source, and the solar restart handoff was revalidated. [Verification and rollback](AI_HANDOVER.md#release-23112-haos123)
 
 `2.3.111-haos122` added a read-only **Morning forecast cutoff** card to Overview. The 11 December capture showed the expected cutoff result for both Morning policies and the 13 December trace confirmed the release was installed. The below-cutoff morning remains on the live watch list. [Display, verification and rollback](AI_HANDOVER.md#release-23111-haos122)
 
