@@ -1,5 +1,15 @@
 # SigEnergy Optimizer AI Handover
 
+## Release 2.3.113-haos124
+
+`app/control_status.py` formats the battery time estimate and the initial import and export explanations. The optimizer supplies the same inputs, applies the final status overrides and assembles the Control Summary. The main regression risk is displaying the wrong reason when several rules apply. Offline comparison with `.123` matched 38,336 cases across battery estimates, tariffs, overlapping policies and missing readings.
+
+The full Windows run passed 1,961 tests and 1,989 subtests. Three filesystem checks were skipped because they require symlink privileges or POSIX filesystem behaviour.
+
+After installation, check the runtime signature for `2.3.113-haos124`. In monitor-only mode, compare the Control Summary with a recent decision and its measured power. In simulation, check the displayed reason when Morning Dump and the Demand Window overlap. During normal Automated operation, compare the export target and measured power in Power Status with the corresponding summary for the same cycle.
+
+To roll back, restore the pre-update add-on backup or use `2.3.112-haos123`, source `871cd72f3cf6debfbb1b43fd07e40088dd76cd69` and OCI index `sha256:fda886d417f23d48800aba01ebc86ed649b5255c9b6bccfd07ffc2e6e7177f95`. [Rollback release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.112-haos123)
+
 ## Release 2.3.112-haos123
 
 `app/forecast_utils.py` handles Solcast period normalization, local-day coverage, and window energy totals. The optimizer supplies the configured period length and site timezone and retains forecast trust, policy selection, and actuator application. The extraction preserves the one-second gap and coverage tolerances, the window's inclusive start and exclusive end, and the existing daylight-saving treatment.
