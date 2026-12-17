@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.114-haos125
+
+Fixed repeated opening and closing of the ordinary solar export limit when household load moved Evening Boost in and out of qualification around sunset. The limit stays closed when solar is weak, the battery is below the usual export floor and it is supplying the shortfall. The hold ends as soon as PV covers the load or reaches the productive solar threshold. Boost still requires 120 seconds of qualifying reports.
+
 ## 2.3.113-haos124
 
 - Move battery time estimates and import and export status messages into `app/control_status.py`, preserving the displayed wording and the order in which reasons take priority.

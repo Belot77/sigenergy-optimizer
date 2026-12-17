@@ -170,7 +170,7 @@ _POWER_LIMIT_MAX_KW = 100.0
 # timestamp jitter; keep derived-flow coherence equally narrow and independent
 # of the much wider per-sensor freshness window.
 _DERIVED_POWER_FLOW_MAX_SKEW_SECONDS = 5.0
-_RUNTIME_SIGNATURE = "2.3.113-haos124"
+_RUNTIME_SIGNATURE = "2.3.114-haos125"
 _SOLAR_HANDOFF_HA_TIMEOUT_SECONDS = 3.0
 _MSC_EXPORT_PENDING_REASON = (
     "Waiting for confirmation of export closure and Maximum Self Consumption."
@@ -6350,8 +6350,29 @@ class SigEnergyOptimizer:
             )
             and desired_export_source != "external_override"
         )
+        # Sunset grace can otherwise reopen the ordinary ceiling every time
+        # load pushes Boost out of qualification. Require house-serving
+        # discharge as well as weak PV so a curtailed, idle plant can recover.
+        ordinary_msc_sunset_hold = bool(
+            ordinary_msc_surplus_context
+            and not positive_fit_msc_surplus_policy_active
+            and cfg.evening_boost_enabled
+            and is_evening_or_night
+            and close_to_sunset
+            and evening_boost_detailed_coverage
+            and productive_solar_end_ts is not None
+            and now_ts >= productive_solar_end_ts
+            and battery_soc_trusted
+            and s.battery_soc < min(cfg.min_export_target_soc, cfg.export_guard_relax_soc)
+            and pv_power_trusted
+            and load_power_trusted
+            and pv_power_value < load_power_value
+            and (pv_power_value == 0.0 or pv_power_value < cfg.productive_solar_threshold_kw)
+            and ordinary_load_serving_battery_discharge
+        )
         ordinary_msc_surplus_ceiling_active = bool(
             ordinary_msc_surplus_context
+            and not ordinary_msc_sunset_hold
             and observed_automated_control_mode
             and observed_max_self_consumption
             and ordinary_msc_flow_ok
@@ -6377,9 +6398,8 @@ class SigEnergyOptimizer:
                     "and grid export."
                 )
         elif ordinary_msc_surplus_context:
-            # A plain ordinary tier cannot retain a live ceiling while its MSC
-            # ownership or battery-flow evidence is unverified. Application owns
-            # the observed transition barriers independently of this policy.
+            # Close the underlying ordinary tier too. Application verifies
+            # the transition independently of this policy.
             desired_export_limit = 0.0
             desired_export_source = "ordinary_msc_surplus_closed"
             if not observed_automated_control_mode:
@@ -6402,6 +6422,10 @@ class SigEnergyOptimizer:
                 ordinary_msc_surplus_ceiling_reason = (
                     "blocked: meaningful battery discharge and grid export are "
                     "simultaneously observed."
+                )
+            elif ordinary_msc_sunset_hold:
+                ordinary_msc_surplus_ceiling_reason = (
+                    "PV below house load near sunset while the battery is serving the house."
                 )
             else:
                 ordinary_msc_surplus_ceiling_reason = (

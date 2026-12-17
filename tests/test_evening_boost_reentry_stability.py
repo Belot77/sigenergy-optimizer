@@ -8,7 +8,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from app.models import BATTERY_EXPORT, EXPORT_BLOCKED
+from app.models import BATTERY_EXPORT, EXPORT_BLOCKED, MSC_SURPLUS_CEILING
 from app.optimizer import MODE_MAX_SELF
 import app.optimizer as optimizer_module
 import haos49_characterization_helpers as shared_fixtures
@@ -81,9 +81,10 @@ class EveningBoostReentryStabilityTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.fixture.tearDown()
 
-    def new_optimizer(self):
+    def new_optimizer(self, ha=None):
         # Use the real admission gate even if narrow legacy policy fixtures mock it.
         optimizer = self.fixture.optimizer(
+            ha=ha,
             evening_boost_enabled=True,
             evening_boost_min_tomorrow_forecast_kwh=100.0,
             evening_boost_min_feedin_price=0.01,
@@ -326,6 +327,102 @@ class EveningBoostReentryStabilityTests(unittest.TestCase):
                 self.assertNotEqual(BATTERY_EXPORT, decision.export_intent)
                 self.assertEqual(MODE_MAX_SELF, decision.ems_mode)
                 self.assertEqual(0.0, decision.export_limit)
+
+    def sunset_states(self, states, cfg, when):
+        sun = states[cfg.sun_entity]
+        sun["state"] = "above_horizon"
+        sun["attributes"].update(
+            next_setting=(self.START + timedelta(minutes=19)).isoformat(), elevation=3.0,
+        )
+        states[cfg.forecast_remaining_sensor]["state"] = 0.07
+        load = float(states[cfg.consumed_power_sensor]["state"])
+        states[cfg.battery_power_sensor]["state"] = -load
+
+    def test_sunset_load_crossings_do_not_cycle_ordinary_ceiling(self) -> None:
+        for index in range(26):
+            qualifying = index % 2 == 0
+            decision = self.tick(
+                index * 5, load_kw=1.6 if qualifying else 1.7, mutate=self.sunset_states,
+            )
+            self.assertEqual(qualifying, decision.evening_export_boost_active)
+            self.assertTrue(decision.trace_gates["close_to_sunset"])
+            self.assert_waiting(decision)
+            self.assertEqual(0.0, decision.import_limit)
+            self.assertEqual(25.0, decision.pv_max_power_limit)
+            self.assertEqual(qualifying, decision.trace_gates["evening_boost_reentry_waiting"])
+            if not qualifying:
+                self.assertIn("PV below house load", decision.export_reason)
+                self.assertFalse(decision.trace_gates["ordinary_msc_surplus_ceiling_active"])
+
+        for elapsed in (130, 160, 190, 220, 249):
+            self.assert_waiting(self.tick(elapsed, load_kw=1.6, mutate=self.sunset_states))
+        admitted = self.tick(250, load_kw=1.6, mutate=self.sunset_states)
+        self.assertEqual(BATTERY_EXPORT, admitted.export_intent)
+        self.assertEqual("evening_export_boost", admitted.trace_values["battery_export_final_owner"])
+
+    def test_sunset_weak_pv_stays_closed_until_productive_or_covering_load(self) -> None:
+        def returning_pv(states, cfg, when):
+            self.sunset_states(states, cfg, when)
+            states[cfg.pv_power_sensor]["state"] = pv
+            states[cfg.battery_power_sensor]["state"] = pv - 1.7
+
+        self.optimizer.cfg.productive_solar_threshold_kw = 1.0
+        for index, pv in enumerate((0.0, 0.004, 0.217, 0.0, 0.999, 1.0, 2.0)):
+            decision = self.tick(index * 5, load_kw=1.7, mutate=returning_pv)
+            if pv < 1.0:
+                self.assert_waiting(decision)
+            else:
+                self.assertEqual(MSC_SURPLUS_CEILING, decision.export_intent)
+                self.assertEqual(25.0, decision.export_limit)
+                self.assertEqual(MODE_MAX_SELF, decision.ems_mode)
+
+    def test_sunset_surplus_below_productive_threshold_can_still_export(self) -> None:
+        def small_surplus(states, cfg, when):
+            self.sunset_states(states, cfg, when)
+            states[cfg.pv_power_sensor]["state"] = 0.8
+            # The battery reading still reflects the preceding load.
+            states[cfg.forecast_tomorrow_sensor]["state"] = 50.0
+
+        _, decision = self.decide(0, load_kw=0.5, mutate=small_surplus)
+        self.assertTrue(decision.trace_gates["ordinary_msc_load_serving_battery_discharge"])
+        self.assertEqual(MSC_SURPLUS_CEILING, decision.export_intent)
+
+    def test_sunset_hold_leaves_other_ordinary_permissions_intact(self) -> None:
+        def near_full(states, cfg, when):
+            self.sunset_states(states, cfg, when)
+            states[cfg.battery_soc_sensor]["state"] = 99.9
+
+        def idle_battery(states, cfg, when):
+            self.sunset_states(states, cfg, when)
+            states[cfg.battery_power_sensor]["state"] = 0.0
+
+        for change, enabled in ((near_full, True), (idle_battery, True), (self.sunset_states, False)):
+            with self.subTest(change=change.__name__):
+                self.optimizer.cfg.evening_boost_enabled = enabled
+                _, decision = self.decide(0, load_kw=3.0, mutate=change)
+                self.assertEqual(MSC_SURPLUS_CEILING, decision.export_intent)
+                self.assertEqual(25.0, decision.export_limit)
+
+    def test_sunset_crossings_keep_reported_closed_limit_without_reopening_writes(self) -> None:
+        ha = ReportingActuatorHA([datetime.fromtimestamp(self.START.timestamp(), timezone.utc)])
+        self.optimizer = self.new_optimizer(ha)
+        self.optimizer._tz = timezone(self.START.astimezone().utcoffset() or timedelta())
+
+        def crossing(states, cfg, when):
+            states[cfg.consumed_power_sensor]["state"] = load
+            self.sunset_states(states, cfg, when)
+            states[cfg.pv_power_sensor]["state"] = pv
+
+        for index, pv in enumerate((0.0, 0.004, 0.0, 0.217, 0.0, 0.0)):
+            load = 1.6 if index % 2 == 0 else 1.7
+            decision = self.real_tick(index * 5, mutate=crossing)
+            self.assert_waiting(decision)
+            self.assertEqual(load == 1.6, decision.trace_gates["evening_boost_reentry_waiting"])
+        self.assertFalse([
+            call for call in ha.calls
+            if call[:2] == ("set_number", self.optimizer.cfg.grid_export_limit) and call[2] > 0.01
+        ])
+        self.assertFalse([call for call in ha.calls if call[0] == "select_option"])
 
     def test_fresh_unchanged_values_admit_at_exact_120_second_boundary(self) -> None:
         for elapsed in (0, 30, 60, 90, 119.999):
