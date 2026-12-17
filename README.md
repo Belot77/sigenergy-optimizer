@@ -1,5 +1,9 @@
 # SigEnergy Optimizer for Home Assistant OS
 
+## Release 2.3.114-haos125
+
+Near sunset, changes in house load could repeatedly switch the ordinary export limit between closed and fully open while solar production was fading. The optimizer now keeps that limit closed while the battery supplies the shortfall under the [sunset conditions](docs/CONTROL_CONTRACT.md#ordinary-export-during-evening-boost-qualification). As soon as PV covers the load or reaches the productive solar threshold, normal export rules apply. Evening Boost keeps its existing qualification period. No settings changes are required. [Verification and rollback](docs/AI_HANDOVER.md#release-23114-haos125)
+
 ## Release 2.3.109-haos120
 
 In **Config → Morning Policies**, **Morning Minimum PV Forecast (kWh)** is an optional shared setting for new Morning Dump and Morning Slow operation. It defaults to **0** (off). Set it to **100 kWh** to trial the gate, or return it to **0** to end the trial, then select **Save Morning Policies**. When enabled, new or renewed operation requires a trusted full-day forecast for the target solar day that meets the minimum. Evening Boost continues to use its own adjustable tomorrow-forecast threshold. [Setup, verification and rollback](docs/AI_HANDOVER.md#release-23109-haos120)

@@ -292,6 +292,18 @@ For ordinary MSC flow interpretation:
 - meaningful simultaneous battery discharge and grid export is not presumed benign and closes conservatively;
 - unknown, stale, unavailable, or non-finite safety evidence cannot broaden permission.
 
+### Ordinary export during Evening Boost qualification
+
+During sunset grace, a change in household load can move the overnight reserve above or below the Evening Boost threshold. Previously, losing eligibility could reopen the ordinary Maximum Self Consumption (MSC) ceiling, then the next qualifying report would close it again.
+
+The optimizer now keeps the ordinary ceiling closed when all of these conditions hold.
+
+- Evening Boost is enabled. The evening window and sunset grace overlap, detailed forecast coverage is valid and the last productive solar period has been reached.
+- Trusted battery SoC is below both the ordinary export target and the guard relaxation threshold.
+- Trusted PV output is less than trusted household load. PV must be zero or below the existing productive solar threshold (`PRODUCTIVE_SOLAR_THRESHOLD_KW`, default 1 kW). Trusted battery discharge exceeds the existing tolerance and grid export remains below the meaningful transfer threshold.
+
+The decision trace records the reason in `ordinary_msc_surplus_ceiling_reason`. The hold ends on the next decision if PV covers the load, reaches the productive threshold or the battery stops supplying the shortfall. An idle battery alone cannot establish the hold. All existing permission and safety checks still apply. The separate positive-FiT override, Solar Surplus, deliberate battery export, Boost admission timing, import limits and manual control keep their existing rules.
+
 ## Solar Surplus
 
 Solar Surplus is a Phase 1 MSC/PV-only export-permission policy with bounded dynamic ESS charge-ceiling ownership. It:

@@ -2,6 +2,8 @@
 
 ## Published release and live verification
 
+`2.3.114-haos125` addresses ordinary export limit cycling near sunset with weak or zero PV. After installation, verify steady closure during load changes, PV recovery and normal Evening Boost qualification. The separate discharge confirmation issue remains open. [Verification and rollback](AI_HANDOVER.md#release-23114-haos125)
+
 `2.3.113-haos124` moves battery time estimates and import and export explanations into a status module. The operator can verify the runtime signature and compare the Control Summary with the same cycle in Decision Trace and Power Status after installation. [Verification and rollback](AI_HANDOVER.md#release-23113-haos124)
 
 `2.3.112-haos123` moved Solcast period validation, local-day coverage and energy totals into the forecast utility module. The 14 December startup log confirmed the installed runtime and source, and the solar restart handoff was revalidated. [Verification and rollback](AI_HANDOVER.md#release-23112-haos123)

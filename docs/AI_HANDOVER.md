@@ -1,5 +1,15 @@
 # SigEnergy Optimizer AI Handover
 
+## Release 2.3.114-haos125
+
+**Evening export limit cycling.** As house load crossed the overnight reserve boundary, Evening Boost closed export during qualification and the ordinary MSC rule reopened it on loss of eligibility. This changed the permitted limit even with little or no PV. The [new hold](CONTROL_CONTRACT.md#ordinary-export-during-evening-boost-qualification) keeps ordinary export closed while the battery supplies the shortfall under the documented sunset conditions. It needs no new setting, timer or saved state. The separate discharge confirmation timeout is unchanged.
+
+**Offline evidence.** A reconstruction of 1,059 evening decisions matched all recorded export targets on the prior code. The count of target changes fell from 141 to zero, including 69 changes in the 8 pm hour. The replay used recorded power, tariff and sun readings, an inferred 80% Boost floor and simulated Home Assistant reports and forecast detail. It tests decisions only. Across 7,680 additional simulated cases, 32 ordinary MSC targets closed and all 582 deliberate battery export targets stayed unchanged. Fake service tests checked for reopening writes and mode changes.
+
+**Risk and verification.** A delayed PV or load reading could briefly defer a useful ceiling. Verify the runtime signature `2.3.114-haos125`. In monitor-only mode, compare PV, load and measured battery flow near sunset without sending commands. In dry-run, check the ordinary ceiling reason, recovery with productive or surplus PV and the existing 120-second Boost qualification. During supervised Automated operation, compare the requested zero with the HA closed limit (typically 0.01 kW) and measured flow. Check that the limit stays steady during reserve crossings and that genuine surplus can still export. Live verification is pending.
+
+**Rollback.** Restore the pre-update add-on backup or the [previous release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.113-haos124), source `397ba44c4ec523d13f46d269f3f98747be2cad17` and OCI index `sha256:3ff3151d9a8bde55c0a707ad6dd3a51ab8913137f37ca747391ffe59b39fa175`.
+
 ## Release 2.3.113-haos124
 
 `app/control_status.py` formats the battery time estimate and the initial import and export explanations. The optimizer supplies the same inputs, applies the final status overrides and assembles the Control Summary. The main regression risk is displaying the wrong reason when several rules apply. Offline comparison with `.123` matched 38,336 cases across battery estimates, tariffs, overlapping policies and missing readings.
