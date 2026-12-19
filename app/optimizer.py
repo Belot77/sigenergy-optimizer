@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .config import Settings
 from .control_status import format_battery_eta, format_export_reason, format_import_reason
+from .discharge_confirmation import DischargeConfirmation
 from .earnings import EarningsService
 from .forecast_utils import (
     extract_forecast_entries,
@@ -170,7 +171,7 @@ _POWER_LIMIT_MAX_KW = 100.0
 # timestamp jitter; keep derived-flow coherence equally narrow and independent
 # of the much wider per-sensor freshness window.
 _DERIVED_POWER_FLOW_MAX_SKEW_SECONDS = 5.0
-_RUNTIME_SIGNATURE = "2.3.114-haos125"
+_RUNTIME_SIGNATURE = "2.3.115-haos126"
 _SOLAR_HANDOFF_HA_TIMEOUT_SECONDS = 3.0
 _MSC_EXPORT_PENDING_REASON = (
     "Waiting for confirmation of export closure and Maximum Self Consumption."
@@ -245,6 +246,7 @@ class _ActuatorApplicationResult:
     restrictive_settlement_cause: Optional[str] = None
     restrictive_settlement_deadline_monotonic: Optional[float] = None
     restrictive_settlement_expired: bool = False
+    discharge_pending: DischargeConfirmation | None = None
 
 
 @dataclass(frozen=True)
@@ -281,6 +283,10 @@ class _EveningBoostReentry:
     context: Optional[_EveningBoostContext] = None
     applied_sunset_proof: Optional[_EveningBoostSunObservation] = None
     qualifying_split_sunset_proof: Optional[_EveningBoostSunObservation] = None
+
+
+class _DischargeSuperseded(Exception):
+    """A newer operator or device owner has replaced the automatic request."""
 
 
 class _MscTransitionPending(RuntimeError):
@@ -452,6 +458,11 @@ class SigEnergyOptimizer:
         self._decision_trace: deque[dict[str, Any]] = deque(maxlen=1000)
         # Serialize cycle apply and manual mode writes to avoid race-driven reverts.
         self._control_lock = asyncio.Lock()
+        self._cycle_lock = asyncio.Lock()
+        self._operator_epoch = 0
+        self._discharge_watch: DischargeConfirmation | None = None
+        self._discharge_resume: DischargeConfirmation | None = None
+        self._confirmation_read: asyncio.Task | None = None
 
         # Shared queue — HAWebSocketClient puts entity_ids here; we consume them
         self.trigger_queue: asyncio.Queue = asyncio.Queue(maxsize=64)
@@ -556,7 +567,7 @@ class SigEnergyOptimizer:
     @asynccontextmanager
     async def configuration_transaction(self) -> AsyncIterator[None]:
         """Activate settings only between complete automatic/manual transactions."""
-        async with self._control_lock:
+        async with self._cycle_lock, self._control_lock:
             before = {
                 name: getattr(self.cfg, name)
                 for name in _CONFIG_EVIDENCE_IDENTITY_ATTRS
@@ -573,6 +584,7 @@ class SigEnergyOptimizer:
 
     def invalidate_import_accounting(self, reason: str) -> None:
         """Retire accounting proof at a control/source boundary, never control intent."""
+        self._operator_epoch += 1
         self._import_topup_ledger.invalidate(
             datetime.now(self._tz), reason, permission_unknown=True,
         )
@@ -2214,33 +2226,84 @@ class SigEnergyOptimizer:
     async def run_once(self) -> Decision:
         """Run a single optimisation cycle and return the decision (for manual trigger)."""
         await self._tick()
+        if self._last_decision is None:
+            raise RuntimeError("Cycle superseded before a decision was applied")
         return self._last_decision
 
     async def _tick(self) -> None:
+        # Only automatic cycles and configuration changes queue behind this
+        # transaction. Operator controls can take the device lock between phases.
+        async with self._cycle_lock:
+            pending = await self._tick_locked()
+            if pending is None:
+                return
+            retry, state, decision = pending
+            try:
+                batch = await self._observe_discharge(retry)
+                await self._tick_locked(pending, batch)
+            except _DischargeSuperseded:
+                self._reset_evening_boost_reentry("discharge_confirmation_superseded")
+                decision.trace_values["discharge_confirmation"] = "superseded"
+                self._record_application_trace(state, decision)
+                logger.info("Discharge confirmation superseded by a control change")
+                # Reassess promptly even if an attempted mode change failed.
+                if not self.trigger_queue.full():
+                    self.trigger_queue.put_nowait("__discharge_superseded__")
+            except asyncio.CancelledError:
+                self._reset_evening_boost_reentry("cycle_cancelled")
+                self._reset_solar_reentry("cycle_cancelled")
+                raise
+
+    async def _decide_tick(self, state: SolarState) -> Decision:
+        self._last_state = state
+        # Price the measured interval under its prior applied permission
+        # before this cycle can authorize a new battery-export decision.
+        try:
+            self._record_optimizer_import_topup(state, None, datetime.now(self._tz))
+        except Exception:
+            if not self._import_topup_ledger.snapshot_retained:
+                self._import_topup_ledger.invalidate(datetime.now(self._tz), "observation_capture_failed")
+            logger.warning("Import-cost interval pending; incomplete history remains unknown")
+        await self._reconcile_import_storage()
+        return self._decide(state)
+
+    async def _tick_locked(
+        self, pending: tuple[DischargeConfirmation, SolarState, Decision] | None = None,
+        batch: tuple[dict, dict, dict] | None = None,
+    ) -> tuple[DischargeConfirmation, SolarState, Decision] | None:
         async with self._control_lock:
             application_committed = False
             application_attempted = False
             verified_evening_pending = False
+            retry = pending[0] if pending else None
+            if retry is not None:
+                self._check_discharge_owner(retry)
             try:
                 prev_decision = self._last_decision
                 prev_state = self._last_state
-                if self._solar_provider_handoff is not None and self._ws_connected:
-                    handoff = self._solar_provider_handoff
-                    self._solar_provider_handoff = None
-                    state = await self._read_state(solar_handoff=handoff)
+                if retry is not None:
+                    # Only restrictive fallback can use the old snapshot.
+                    # A failed fresh calculation must never leave the accepted
+                    # increase open simply because we could not revalidate it.
+                    _, state, decision = pending
+                    if batch is not None:
+                        try:
+                            fresh = await self._read_state(prefetched=batch)
+                            decision = await self._decide_tick(fresh)
+                            state = fresh
+                        except Exception:
+                            logger.exception("Discharge confirmation policy recheck failed")
+                            retry.outcome = "rejected"
+                    self._check_discharge_owner(retry)
+                    decision.trace_values["discharge_confirmation"] = retry.outcome
                 else:
-                    state = await self._read_state()
-                self._last_state = state
-                # Price the measured interval under its prior applied permission
-                # before this cycle can authorize a new battery-export decision.
-                try:
-                    self._record_optimizer_import_topup(state, None, datetime.now(self._tz))
-                except Exception:
-                    if not self._import_topup_ledger.snapshot_retained:
-                        self._import_topup_ledger.invalidate(datetime.now(self._tz), "observation_capture_failed")
-                    logger.warning("Import-cost interval pending; incomplete history remains unknown")
-                await self._reconcile_import_storage()
-                decision = self._decide(state)
+                    if self._solar_provider_handoff is not None and self._ws_connected:
+                        handoff = self._solar_provider_handoff
+                        self._solar_provider_handoff = None
+                        state = await self._read_state(solar_handoff=handoff)
+                    else:
+                        state = await self._read_state()
+                    decision = await self._decide_tick(state)
                 effective_mode = self._manual_mode_override or state.sigenergy_mode
                 if effective_mode not in {self.cfg.automated_option, ""}:
                     self._freeze_decision_to_live_mode(state, decision, effective_mode)
@@ -2248,10 +2311,23 @@ class SigEnergyOptimizer:
                     self._solar_dip_recheck_at = decision.trace_values["solar_surplus_dip_hold_deadline_ts"]
                 try:
                     application_attempted = True
+                    self._discharge_resume = retry
                     application_result = await self._apply(state, decision)
+                except _DischargeSuperseded:
+                    raise
                 except Exception:
                     self._record_application_trace(state, decision, application_raised=True)
                     raise
+                finally:
+                    self._discharge_resume = None
+                if isinstance(application_result, _ActuatorApplicationResult) and application_result.discharge_pending:
+                    # No policy commit, fallback, or lost import history while
+                    # the accepted increase is awaiting its own report.
+                    snapshot = replace(decision, trace_values=dict(decision.trace_values),
+                                       trace_gates=dict(decision.trace_gates))
+                    self._record_application_trace(state, snapshot, application_result)
+                    self._last_state = prev_state
+                    return application_result.discharge_pending, state, decision
                 verified_evening_pending = self._finish_evening_boost_reentry_application(
                     state, decision, application_result,
                 )
@@ -2331,6 +2407,9 @@ class SigEnergyOptimizer:
                 await self._handle_daily_summaries(state, decision)
                 self._accumulate_history(state, decision)
                 self._record_price_tracking(state, decision)
+            except _DischargeSuperseded:
+                self._last_state = prev_state
+                raise
             except asyncio.CancelledError:
                 self._morning_pv_floor_continuation = None
                 self._pending_msc_status = None
@@ -2896,7 +2975,7 @@ class SigEnergyOptimizer:
                 application.update(
                     status=(
                         "succeeded" if result.succeeded else
-                        "pending" if result.transition_pending or result.restrictive_settlement_pending else "failed"
+                        "pending" if result.transition_pending or result.restrictive_settlement_pending or result.discharge_pending else "failed"
                     ),
                     succeeded=result.succeeded,
                     fallback_attempted=result.fallback_attempted,
@@ -2917,6 +2996,7 @@ class SigEnergyOptimizer:
             error = result.error if isinstance(result, _ActuatorApplicationResult) else ""
             application["error_code"] = (
                 "application_exception" if application_raised else
+                "pending_discharge_confirmation" if isinstance(result, _ActuatorApplicationResult) and result.discharge_pending else
                 "accepted_restrictive_settlement_pending" if isinstance(result, _ActuatorApplicationResult) and result.restrictive_settlement_pending else
                 "pending_msc" if isinstance(result, _ActuatorApplicationResult) and result.transition_pending and application["transition_phase"] == "msc" else
                 "pending_close" if isinstance(result, _ActuatorApplicationResult) and result.transition_pending else
@@ -3442,6 +3522,10 @@ class SigEnergyOptimizer:
         bulk = await self._enrich_state_report_metadata(bulk, [entity_id])
         obj = bulk.get(entity_id)
         if entity_id == self.cfg.grid_export_limit:
+            if self._discharge_watch is not None:
+                self._discharge_watch.observe(
+                    (obj or {}).get("state"), self._discharge_stamp(obj or {}), primary=True,
+                )
             self._msc_last_number_observation = {
                 key: obj[key] for key in (
                     "state", "last_updated", "last_reported",
@@ -3638,34 +3722,9 @@ class SigEnergyOptimizer:
             self.cfg.sigenergy_mode_select, str(observation.value), changed_at, updated_at, reported_at,
         )
 
-    async def _read_state(
-        self, *, capture_solar_handoff: bool = False,
-        solar_handoff: SolarProviderHandoff | None = None,
-    ) -> SolarState:
+    async def _state_batch(self) -> tuple[dict, dict, dict]:
+        """Read HA only. A delayed confirmation may fetch this without the operator lock."""
         cfg = self.cfg
-        msc_read_identity = self._msc_maintenance_identity()
-        s = SolarState()
-        self._refresh_solar_provider_source()
-        s.solcast_provider_epoch = self._solar_provider_epoch
-        s.solcast_provider_source = self._solar_provider_source
-        s.solcast_provider_continuity = self._ws_connected
-        handoff_revision = self._solar_provider_revision
-        handoff_witness = {}
-        cached_handoff_forecast = None
-        if s.solcast_provider_continuity and (
-            capture_solar_handoff or (
-                solar_handoff is not None and solar_handoff.source == s.solcast_provider_source
-                and solar_handoff.clock_is_current(
-                    self._solar_provider_boot_id, datetime.now(timezone.utc).timestamp(), monotonic(),
-                )
-            )
-        ):
-            handoff_witness, cached_handoff_forecast = await self._read_solar_handoff_witness(
-                s.solcast_provider_source, solar_handoff,
-            )
-        elif solar_handoff is not None or capture_solar_handoff:
-            logger.info("Solar restart handoff witness: probe_not_eligible")
-
         # ---- bulk fetch -----------------------------------------------
         entity_ids = [
             cfg.pv_power_sensor, cfg.consumed_power_sensor, cfg.battery_soc_sensor,
@@ -3702,23 +3761,6 @@ class SigEnergyOptimizer:
             if candidate and candidate not in entity_ids:
                 entity_ids.append(candidate)
         bulk = await self.ha.bulk_states(entity_ids)
-        if handoff_witness:
-            if not self._solar_handoff_matches_rest(handoff_witness, bulk):
-                logger.info("Solar restart handoff witness: rest_snapshot_mismatch")
-            else:
-                forecast_row = bulk.get(s.solcast_provider_source[0], {})
-                attributes = forecast_row.get("attributes")
-                forecast = attributes.get("detailedForecast") if isinstance(attributes, dict) else None
-                if solar_handoff is not None and (
-                    cached_handoff_forecast is None
-                    or self._normalize_detailed_forecast(forecast) != cached_handoff_forecast
-                ):
-                    logger.info("Solar restart handoff restore: cache_snapshot_mismatch")
-                else:
-                    s.solcast_handoff_receipt = solar_handoff
-                    s.solcast_handoff_witness_digest = self._solar_handoff_witness_digest(handoff_witness)
-                    s.solcast_handoff_revision = handoff_revision
-
         # REST state JSON may retain a frozen last_reported value for unchanged
         # entities.  Only the optimizer's freshness-sensitive observations request
         # current State-object metadata; other bulk_states consumers remain a
@@ -3749,6 +3791,54 @@ class SigEnergyOptimizer:
         bulk = await self._enrich_state_report_metadata(
             bulk, report_entity_ids, state_objects=state_objects,
         )
+
+        return rest, bulk, state_objects
+
+    async def _read_state(
+        self, *, capture_solar_handoff: bool = False, prefetched: tuple | None = None,
+        solar_handoff: SolarProviderHandoff | None = None,
+    ) -> SolarState:
+        cfg = self.cfg
+        msc_read_identity = self._msc_maintenance_identity()
+        s = SolarState()
+        self._refresh_solar_provider_source()
+        s.solcast_provider_epoch = self._solar_provider_epoch
+        s.solcast_provider_source = self._solar_provider_source
+        s.solcast_provider_continuity = self._ws_connected
+        handoff_revision = self._solar_provider_revision
+        handoff_witness = {}
+        cached_handoff_forecast = None
+        if s.solcast_provider_continuity and (
+            capture_solar_handoff or (
+                solar_handoff is not None and solar_handoff.source == s.solcast_provider_source
+                and solar_handoff.clock_is_current(
+                    self._solar_provider_boot_id, datetime.now(timezone.utc).timestamp(), monotonic(),
+                )
+            )
+        ):
+            handoff_witness, cached_handoff_forecast = await self._read_solar_handoff_witness(
+                s.solcast_provider_source, solar_handoff,
+            )
+        elif solar_handoff is not None or capture_solar_handoff:
+            logger.info("Solar restart handoff witness: probe_not_eligible")
+
+        rest, bulk, state_objects = prefetched if prefetched is not None else await self._state_batch()
+        if handoff_witness:
+            if not self._solar_handoff_matches_rest(handoff_witness, rest):
+                logger.info("Solar restart handoff witness: rest_snapshot_mismatch")
+            else:
+                forecast_row = rest.get(s.solcast_provider_source[0], {})
+                attributes = forecast_row.get("attributes")
+                forecast = attributes.get("detailedForecast") if isinstance(attributes, dict) else None
+                if solar_handoff is not None and (
+                    cached_handoff_forecast is None
+                    or self._normalize_detailed_forecast(forecast) != cached_handoff_forecast
+                ):
+                    logger.info("Solar restart handoff restore: cache_snapshot_mismatch")
+                else:
+                    s.solcast_handoff_receipt = solar_handoff
+                    s.solcast_handoff_witness_digest = self._solar_handoff_witness_digest(handoff_witness)
+                    s.solcast_handoff_revision = handoff_revision
 
         def _fv(eid: str, default: Optional[float] = 0.0) -> Optional[float]:
             obj = bulk.get(eid)
@@ -8233,6 +8323,106 @@ class SigEnergyOptimizer:
             await asyncio.sleep(0.3)
         return False
 
+    def _discharge_stamp(self, obj: dict, *, demand: bool = False) -> float | None:
+        # Unlike ordinary freshness checks, the grace period requires a
+        # correlated HA State report and never permits future timestamps.
+        stamp = self._state_metadata_timestamp(obj)
+        if stamp is None or obj.get("_msc_metadata_status") != "accepted":
+            return None
+        age = (datetime.now(timezone.utc) - stamp).total_seconds()
+        max_age = _DEMAND_WINDOW_MAX_AGE_SECONDS if demand else self.cfg.hvac_solar_data_max_age_seconds
+        return stamp.timestamp() if 0 <= age <= max_age else None
+
+    def _check_discharge_owner(self, retry: DischargeConfirmation) -> None:
+        if (self._operator_epoch != retry.operator_epoch or self._manual_mode_override
+                or self._number_settlement_requests.get(self.cfg.grid_export_limit) != retry.request):
+            raise _DischargeSuperseded
+        if self._msc_maintenance_identity() != retry.identity:
+            # A reconnect invalidates proof. Only current restrictive authority
+            # may close the original setting after this boundary.
+            retry.outcome = "rejected"
+
+    def _discharge_evidence(self) -> dict[str, dict]:
+        cfg = self.cfg
+        return {entity: {} for entity in (
+            cfg.grid_export_limit, cfg.grid_import_limit, cfg.grid_import_power_sensor,
+            cfg.ems_mode_select, cfg.demand_window_sensor, cfg.ha_control_switch,
+        )}
+
+    def _check_discharge_reports(self, retry: DischargeConfirmation, evidence: dict) -> None:
+        self._check_discharge_owner(retry)
+        cfg = self.cfg
+        if not retry.in_time(asyncio.get_running_loop().time()):
+            retry.outcome = "expired"
+            return
+        try:
+            controls = self._discharge_evidence()
+            current = (
+                all(self._discharge_stamp(evidence.get(key) or {}, demand=key == cfg.demand_window_sensor)
+                    is not None for key in controls)
+                and evidence[cfg.ems_mode_select]["state"] == retry.ems
+                and evidence[cfg.ha_control_switch]["state"] == "on"
+                and evidence[cfg.demand_window_sensor]["state"] == ("on" if retry.demand else "off")
+                and 0 <= float(evidence[cfg.grid_import_limit]["state"]) <= .011
+                and float(evidence[cfg.grid_import_power_sensor]["state"]) == 0
+            )
+        except (KeyError, ValueError, TypeError, OverflowError):
+            current = False
+        if not current:
+            retry.outcome = "rejected"
+            return
+        export = evidence[cfg.grid_export_limit]
+        retry.observe(export.get("state"), self._discharge_stamp(export))
+
+    async def _observe_discharge(self, retry: DischargeConfirmation) -> tuple | None:
+        """Observe outside the operator lock. No writes, state publication or new requests."""
+        loop = asyncio.get_running_loop()
+        try:
+            async with asyncio.timeout_at(retry.deadline):
+                while retry.in_time(loop.time()):
+                    self._check_discharge_owner(retry)
+                    if retry.outcome != "pending":
+                        return None
+                    evidence = self._discharge_evidence()
+                    owner, remote = await self._read_control_authority(evidence, remember_mode=False)
+                    self._check_discharge_owner(retry)
+                    if remote == "off" or (owner.available and owner.fresh and owner.value != self.cfg.automated_option):
+                        raise _DischargeSuperseded
+                    if not owner.available or not owner.fresh or remote != "on":
+                        retry.outcome = "rejected"
+                        return None
+                    self._check_discharge_reports(retry, evidence)
+                    if retry.outcome == "confirmed":
+                        batch = await self._state_batch()
+                        self._check_discharge_reports(retry, batch[1])
+                        return batch
+                    if retry.outcome != "pending":
+                        return None
+                    await asyncio.sleep(min(.3, max(0., retry.deadline - loop.time())))
+        except _DischargeSuperseded:
+            raise
+        except TimeoutError:
+            pass
+        except Exception:
+            logger.warning("Discharge confirmation read failed, retaining safety fallback")
+            retry.outcome = "rejected"
+            return None
+        retry.outcome = "expired"
+        return None
+
+    async def _confirmation_authority(self, retry: DischargeConfirmation, evidence: dict):
+        """Let a queued operator interrupt only a read, never a service call."""
+        try:
+            async with asyncio.timeout_at(retry.deadline):
+                self._confirmation_read = asyncio.create_task(self._read_control_authority(evidence))
+                return await self._confirmation_read
+        except asyncio.CancelledError:
+            if not asyncio.current_task().cancelling() and self._operator_epoch != retry.operator_epoch:
+                raise _DischargeSuperseded from None
+            raise
+        finally:
+            self._confirmation_read = None
+
     async def _wait_for_number_at_most(
         self,
         entity_id: str,
@@ -8428,6 +8618,9 @@ class SigEnergyOptimizer:
         self._msc_last_number_observation = {}
         try:
             result = await self._apply_with_msc_proof(s, d)
+        except _DischargeSuperseded:
+            self._msc_diagnostic("finish", "cancelled")
+            raise
         except (Exception, asyncio.CancelledError) as exc:
             self._retire_accepted_restrictive_settlement(require_close=True)
             self._accepted_restrictive_retry = None
@@ -8441,6 +8634,9 @@ class SigEnergyOptimizer:
                 self._msc_transition.msc_accepted = False
             self._msc_diagnostic("finish", "cancelled" if isinstance(exc, asyncio.CancelledError) else "exception")
             raise
+        if result.discharge_pending:
+            self._msc_diagnostic("finish", "pending")
+            return result
         if result.succeeded and not result.automatic_application_completed:
             self._accepted_restrictive_retry = None
         attempt = self._accepted_restrictive_settlement
@@ -8553,6 +8749,10 @@ class SigEnergyOptimizer:
         had_automated_authority = False
         last_mode_requested_at: Optional[float] = None
         application_identity = self._msc_maintenance_identity()
+        operator_epoch = self._operator_epoch
+        resume = self._discharge_resume
+        confirming = resume is not None
+        export_started = None
         accepted_budget = self._accepted_restrictive_settlement
         accepted_budget_last = monotonic()
 
@@ -8703,7 +8903,25 @@ class SigEnergyOptimizer:
             evidence: Optional[dict[str, dict[str, Any]]] = None,
         ) -> bool:
             nonlocal authority_revoked, had_automated_authority
-            ownership, remote = await self._read_control_authority(evidence)
+            if confirming:
+                self._check_discharge_owner(resume)
+                joint = self._discharge_evidence()
+                joint.update(evidence or {})
+                try:
+                    ownership, remote = await self._confirmation_authority(resume, joint)
+                except TimeoutError:
+                    resume.outcome = "expired"
+                    return False
+                self._check_discharge_reports(resume, joint)
+                if resume.outcome != "confirmed":
+                    return False
+                if evidence:
+                    for key in evidence:
+                        evidence[key] = joint[key]
+            else:
+                ownership, remote = await self._read_control_authority(evidence)
+            if resume is not None and self._operator_epoch != resume.operator_epoch:
+                raise _DischargeSuperseded
             observed = bool(ownership.available and ownership.fresh)
             automated = bool(
                 observed and ownership.value == cfg.automated_option
@@ -8763,7 +8981,7 @@ class SigEnergyOptimizer:
             recovery: Optional[tuple[float, float]] = None,
             recovery_budget_current: Optional[Callable[[], bool]] = None,
         ) -> bool:
-            nonlocal reused_export_request, normal_import_blocked_at_dispatch
+            nonlocal reused_export_request, normal_import_blocked_at_dispatch, export_started
             evidence: dict[str, dict[str, Any]] = {}
             positive_grid_import = entity == cfg.grid_import_limit and value > 0.011
             if recovery is not None or (entity == cfg.grid_export_limit and value > 0.011 and d.requires_verified_msc_before_export):
@@ -8915,6 +9133,8 @@ class SigEnergyOptimizer:
             if recovery_budget_current is not None and not recovery_budget_current():
                 return False
             requested_at = datetime.now(timezone.utc).timestamp()
+            if entity == cfg.grid_export_limit and exact:
+                export_started = asyncio.get_running_loop().time()
             self._number_settlement_requests[entity] = (value, requested_at, exact)
             if entity == cfg.grid_export_limit and value > 0.011 and reused_msc_epoch is not None:
                 reused_export_request = (value, requested_at, exact)
@@ -8949,7 +9169,7 @@ class SigEnergyOptimizer:
             return result
 
         async def _automatic_charge(value: float) -> bool:
-            if (maintenance_epoch is not None or accepted_budget is not None
+            if (confirming or maintenance_epoch is not None or accepted_budget is not None
                 or self._accepted_restrictive_settlement is not None):
                 return await _automatic_number(
                     cfg.ess_max_charging_limit, value, restrictive=value <= 0.011,
@@ -9093,6 +9313,12 @@ class SigEnergyOptimizer:
         async def _safe_fallback(
             reason: str, *, accepted_settlement_cause: Optional[str] = None,
         ) -> _ActuatorApplicationResult:
+            nonlocal confirming
+            confirming = False
+            if resume is not None:
+                if resume.outcome == "confirmed":
+                    resume.outcome = "rejected"
+                d.trace_values["discharge_confirmation"] = resume.outcome
             previous_attempt = self._accepted_restrictive_settlement or accepted_budget
             if previous_attempt is not None:
                 reason = f"{previous_attempt.reason}; {reason}"
@@ -9156,7 +9382,7 @@ class SigEnergyOptimizer:
             )
             msc_requested_at = last_mode_requested_at
             independent_import_blocked = bool(
-                s.demand_window_active or not s.demand_window_observed
+                resume is not None or s.demand_window_active or not s.demand_window_observed
                 or d.standby_holdoff_active
                 or d.morning_dump_active
             )
@@ -9455,16 +9681,33 @@ class SigEnergyOptimizer:
 
         selector_evidence: dict[str, dict[str, Any]] = {}
         selector_reports: dict[str, dict[str, Any]] = {}
-        if self._direct_ess_overrides:
+        if resume is not None:
+            # Resolve before entering Manual/Remote-enable/MSC or any export
+            # writer. An expired request can only enter the restrictive path.
+            self._check_discharge_owner(resume)
+            if not resume.in_time(asyncio.get_running_loop().time()):
+                resume.outcome = "expired"
+            if (not resume.matches(s, d, self._bound_grid_export_request_kw(s, d.export_limit))
+                    or not _pending_reader_current() or not s.sigenergy_mode_observed
+                    or s.sigenergy_mode != cfg.automated_option or not s.ha_control_enabled
+                    or self._accepted_restrictive_settlement is not None
+                    or not await _authority_permits()):
+                return await _safe_fallback(
+                    "delayed discharge target could not be verified",
+                    accepted_settlement_cause="accepted_discharge_target_unobserved",
+                )
+            effective_mode, remote = cfg.automated_option, "on"
+        elif self._direct_ess_overrides:
             selector_evidence[cfg.sigenergy_mode_select] = {}
             ownership, remote = await self._read_control_authority(
                 selector_evidence, state_objects=selector_reports,
             )
         else:
             ownership, remote = await self._read_control_authority()
-        if not (ownership.available and ownership.fresh):
-            return _authority_paused()
-        effective_mode = str(ownership.value)
+        if resume is None:
+            if not (ownership.available and ownership.fresh):
+                return _authority_paused()
+            effective_mode = str(ownership.value)
         if self._manual_mode_override and effective_mode != self._manual_mode_override:
             return _authority_paused()
         if effective_mode != cfg.automated_option or remote != "on":
@@ -9918,7 +10161,11 @@ class SigEnergyOptimizer:
                 or deliberate_export_target_correction_required
             )
         )
-        if prepare_export_before_discharge:
+        if resume is not None:
+            # Never reissue the accepted increase, including when a configured
+            # deadband is smaller than the existing exact proof tolerance.
+            export_written = True
+        elif prepare_export_before_discharge:
             # Never let an unobserved or higher prior export ceiling overlap a newly
             # selected discharge EMS. Write and confirm the deliberate export target
             # first; an intentional battery-export target is preserved rather than
@@ -9928,11 +10175,44 @@ class SigEnergyOptimizer:
                 return await _safe_fallback(
                     f"failed lowering export limit to {export_val:.2f}kW before discharge EMS"
                 )
-            if not await self._wait_for_number_at_most(
-                cfg.grid_export_limit,
-                export_val,
-                timeout_s=3.0,
+            watch = None
+            request = self._number_settlement_requests.get(cfg.grid_export_limit)
+            previous_report = s.hvac_solar_inputs.observed_export_limit.observed_at_ts
+            measured_import = s.hvac_solar_inputs.grid_import_power
+            owner = d.trace_values.get("battery_export_final_owner")
+            if (
+                self._cycle_lock.locked() and self._control_lock.locked()
+                and ok_export is True and request is not None and request[0] == export_val and request[2]
+                and export_started is not None and _pending_reader_current()
+                and accepted_budget is None and self._accepted_restrictive_retry is None
+                and deliberate_battery_export and not d.requires_verified_msc_before_export
+                and owner and owner != "none" and not d.standby_holdoff_active
+                and s.ems_mode_observed and s.current_ems_mode == ems_mode_to_apply
+                and self._msc_report_is_current(s, ems=True)
+                and export_limit_observed and near_zero < s.current_export_limit < export_val - .011
+                and previous_report is not None and previous_report < request[1]
+                and s.demand_window_observed and import_limit_observed
+                and s.current_import_limit <= near_zero and d.import_limit == 0
+                and measured_import.available and measured_import.fresh and measured_import.value == 0
             ):
+                watch = DischargeConfirmation(
+                    request, application_identity, operator_epoch, export_started,
+                    s.current_export_limit, previous_report, ems_mode_to_apply, owner, s.demand_window_active,
+                )
+            self._discharge_watch = watch
+            try:
+                settled = await self._wait_for_number_at_most(
+                    cfg.grid_export_limit, export_val, timeout_s=3.0,
+                )
+            finally:
+                self._discharge_watch = None
+            if not settled:
+                if (watch is not None and watch.outcome == "pending" and watch.samples >= 2
+                        and watch.in_time(asyncio.get_running_loop().time())
+                        and self._msc_maintenance_identity() == application_identity
+                        and self._number_settlement_requests.get(cfg.grid_export_limit) == request):
+                    d.trace_values["discharge_confirmation"] = "pending"
+                    return _ActuatorApplicationResult(succeeded=False, discharge_pending=watch)
                 return await _safe_fallback(
                     f"export limit did not settle at or below {export_val:.2f}kW before discharge EMS",
                     accepted_settlement_cause="accepted_discharge_target_unobserved",
@@ -10036,6 +10316,8 @@ class SigEnergyOptimizer:
         # All preceding awaits may cross the deadline or a source epoch change.
         # Check again directly before constructing and writing a reduced request.
         if not await _authority_permits():
+            if resume is not None:
+                return await _safe_fallback("delayed discharge evidence changed before ESS application")
             await _independent_restrictions()
             return _authority_paused()
         if not self._solar_reentry_dispatch_current(s, d, charge=False):
@@ -10066,6 +10348,8 @@ class SigEnergyOptimizer:
             )
             ok_chg = await _automatic_charge(charge_limit)
             if not ok_chg:
+                if confirming:
+                    return await _safe_fallback("ESS charge limit failed during discharge confirmation")
                 self._clear_solar_physical_relief(d, "charge_command_failed")
                 self._clear_morning_slow_physical_relief()
                 logger.error("Failed setting ESS charge limit to %.2fkW", charge_limit)
@@ -10124,6 +10408,9 @@ class SigEnergyOptimizer:
                     reason = "; ".join([*application_failures, reason])
                 return await _safe_fallback(reason)
 
+        # The exact export proof must survive through the ESS handoff. Normal
+        # PV, helper and post-application checks do not extend that deadline.
+        confirming = False
         # PV max power limit
         if abs(d.pv_max_power_limit - s.current_pv_max_power_limit) > 0.05:
             ok_pv = await _automatic_number(
@@ -10131,6 +10418,8 @@ class SigEnergyOptimizer:
                 restrictive=restrictive_pv_max_kw is not None and d.pv_max_power_limit <= restrictive_pv_max_kw,
             )
             if not ok_pv:
+                if resume is not None:
+                    return await _safe_fallback("PV limit failed after discharge confirmation")
                 application_failures.append(
                     f"failed setting PV MAX limit to {d.pv_max_power_limit:.2f}kW"
                 )
@@ -10184,6 +10473,8 @@ class SigEnergyOptimizer:
             self._msc_transition = None
         if d.trace_gates.get("evening_boost_reentry_candidate"):
             if not await _authority_permits():
+                if resume is not None:
+                    return await _safe_fallback("Boost authority changed after discharge confirmation")
                 await _independent_restrictions()
                 return _authority_paused()
             if (
@@ -10772,6 +11063,11 @@ class SigEnergyOptimizer:
     ) -> None:
         """Push EMS settings for a manual mode selection."""
         cfg = self.cfg
+        # Fence a resumed dispatch even when the operator is still queued
+        # behind the last joint authority check. Authorization is rechecked below.
+        self._operator_epoch += 1
+        if self._confirmation_read is not None:
+            self._confirmation_read.cancel()
         ha = self.ha
         requested_identity = tuple(getattr(cfg, name) for name in _CONFIG_OWNER_IDENTITY_ATTRS)
 

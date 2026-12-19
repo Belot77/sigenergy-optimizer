@@ -1,5 +1,15 @@
 # SigEnergy Optimizer AI Handover
 
+## Release 2.3.115-haos126
+
+**Discharge confirmation.** Previously, a delayed HA report after a small upward export adjustment could cause a safety closure and restart Evening Boost qualification. If the primary observation repeatedly sees only the old trusted report during an existing Automated discharge, the optimizer can now wait for updated evidence until six seconds from the original dispatch. It releases the operator lock for that observation. It never resends the increase during the retry. The new decision must still permit the same target. See the [eligibility and proof requirements](CONTROL_CONTRACT.md#delayed-discharge-confirmation).
+
+**Offline checks.** With a simulated HA device, real Evening Boost qualification and a 4.2-second setting report delay, the target was requested once and the same admission survived. A tariff drop to zero during that wait caused closure and reset qualification. A separate sweep covered 64 combinations of service and report delay plus 32 mode requests during the extra observation. All 32 requests acquired the operator lock at the simulated request time. This measures lock access only. Hardware response and the original incident remain unverified.
+
+**Risk and verification.** The accepted higher limit may already be effective while the optimizer awaits evidence. The additional window can delay fallback by up to roughly three seconds. Retain a pre-update backup and check startup for `2.3.115-haos126`. In monitor-only mode compare the reported limit, EMS mode and measured export without writing settings. In dry-run check the tariff, reserve, import block and calculated target. The retry requires a live service acknowledgement and cannot be exercised by simulation of the decision alone. During supervised Automated use, look for `values.discharge_confirmation` in Decision Trace on a natural increase. Expect `pending` followed by `confirmed`, `rejected`, `expired` or `superseded`. Confirm current ownership, the closed import limit, and actual grid and battery flow. Investigate unexpected sustained discharge, repeated requests or loss of operator control before continuing.
+
+**Rollback.** Restore the pre-update add-on backup or use the [previous release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.114-haos125), source `6382d1e5b2c06c66c642d208321d0df43bc4a441` and OCI index `sha256:08ad960b2f65fcc42d6102163c0f5a2f24c22a9ed7d80bc5a0e1c94a4561c8c4`. No settings or persisted retry records need migration.
+
 ## Release 2.3.114-haos125
 
 **Evening export limit cycling.** As house load crossed the overnight reserve boundary, Evening Boost closed export during qualification and the ordinary MSC rule reopened it on loss of eligibility. This changed the permitted limit even with little or no PV. The [new hold](CONTROL_CONTRACT.md#ordinary-export-during-evening-boost-qualification) keeps ordinary export closed while the battery supplies the shortfall under the documented sunset conditions. It needs no new setting, timer or saved state. The separate discharge confirmation timeout is unchanged.
