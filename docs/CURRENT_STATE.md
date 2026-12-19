@@ -2,7 +2,9 @@
 
 ## Published release and live verification
 
-`2.3.114-haos125` addresses ordinary export limit cycling near sunset with weak or zero PV. After installation, verify steady closure during load changes, PV recovery and normal Evening Boost qualification. The separate discharge confirmation issue remains open. [Verification and rollback](AI_HANDOVER.md#release-23114-haos125)
+`2.3.115-haos126` adds a bounded second observation when HA still reports the old limit after an accepted increase during Automated battery discharge. Check Decision Trace for `discharge_confirmation` and compare the confirmed HA limit with measured export. Live confirmation remains outstanding. [Verification and rollback](AI_HANDOVER.md#release-23115-haos126)
+
+`2.3.114-haos125` addresses ordinary export limit cycling near sunset with weak or zero PV. Continue checking steady closure during load changes, PV recovery and normal Evening Boost qualification. [Verification and rollback](AI_HANDOVER.md#release-23114-haos125)
 
 `2.3.113-haos124` moves battery time estimates and import and export explanations into a status module. The operator can verify the runtime signature and compare the Control Summary with the same cycle in Decision Trace and Power Status after installation. [Verification and rollback](AI_HANDOVER.md#release-23113-haos124)
 

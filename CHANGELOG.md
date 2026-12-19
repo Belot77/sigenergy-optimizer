@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.115-haos126
+
+When Home Assistant keeps reporting the same old export limit after accepting an increase during Automated battery discharge, the optimizer can now wait for a fresh report for up to six seconds from the original request. The extra observation releases the operator lock and never resends the increase. A changed policy, contradictory report or timeout triggers the existing safety checks. Manual, Force and Block can take over during observation. No settings changes are needed.
+
 ## 2.3.114-haos125
 
 Fixed repeated opening and closing of the ordinary solar export limit when household load moved Evening Boost in and out of qualification around sunset. The limit stays closed when solar is weak, the battery is below the usual export floor and it is supplying the shortfall. The hold ends as soon as PV covers the load or reaches the productive solar threshold. Boost still requires 120 seconds of qualifying reports.

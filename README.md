@@ -1,5 +1,9 @@
 # SigEnergy Optimizer for Home Assistant OS
 
+## Release 2.3.115-haos126
+
+An Evening Boost adjustment could trigger fallback and restart qualification when Home Assistant was still showing the previous export limit after three seconds. The optimizer now gives an eligible increase up to six seconds from dispatch to be confirmed. It checks the current policy again and sends the increase only once. Manual, Force and Block remain available during the extra observation. Initial discharge, reductions and solar-only export keep their existing checks. No configuration changes are needed. [Confirmation rules](docs/CONTROL_CONTRACT.md#delayed-discharge-confirmation) · [Verification and rollback](docs/AI_HANDOVER.md#release-23115-haos126)
+
 ## Release 2.3.114-haos125
 
 Near sunset, changes in house load could repeatedly switch the ordinary export limit between closed and fully open while solar production was fading. The optimizer now keeps that limit closed while the battery supplies the shortfall under the [sunset conditions](docs/CONTROL_CONTRACT.md#ordinary-export-during-evening-boost-qualification). As soon as PV covers the load or reaches the productive solar threshold, normal export rules apply. Evening Boost keeps its existing qualification period. No settings changes are required. [Verification and rollback](docs/AI_HANDOVER.md#release-23114-haos125)
