@@ -1,5 +1,9 @@
 # SigEnergy Optimizer for Home Assistant OS
 
+## Release 2.3.116-haos127
+
+When Automated Evening Boost ends during a confirmed Demand Window, the house can briefly draw from the grid while the battery switches back to Maximum Self Consumption. The optimizer can now recheck export closure and the EMS mode sooner when Home Assistant reports a change. Both checks still have to pass before the battery resumes normal house supply. No settings changes are needed. [Handover rules](docs/CONTROL_CONTRACT.md#evening-boost-handover-during-a-demand-window) · [Verification and rollback](docs/AI_HANDOVER.md#release-23116-haos127)
+
 ## Release 2.3.115-haos126
 
 An Evening Boost adjustment could trigger fallback and restart qualification when Home Assistant was still showing the previous export limit after three seconds. The optimizer now gives an eligible increase up to six seconds from dispatch to be confirmed. It checks the current policy again and sends the increase only once. Manual, Force and Block remain available during the extra observation. Initial discharge, reductions and solar-only export keep their existing checks. No configuration changes are needed. [Confirmation rules](docs/CONTROL_CONTRACT.md#delayed-discharge-confirmation) · [Verification and rollback](docs/AI_HANDOVER.md#release-23115-haos126)
