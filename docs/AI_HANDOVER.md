@@ -1,5 +1,15 @@
 # SigEnergy Optimizer AI Handover
 
+## Release 2.3.116-haos127
+
+**Demand Window handover.** Previously, each Home Assistant update could wait through the normal three-second delay while battery discharge was restricted. During an eligible [Evening Boost exit](CONTROL_CONTRACT.md#evening-boost-handover-during-a-demand-window), a matching export limit or EMS mode change can now trigger an earlier check. If the fresh reading lags behind the event, the normal recheck remains available.
+
+**Offline checks.** A simulated Boost exit using timing from 16 recorded handovers produced the same grid, mode and discharge commands in all 16 comparisons. The median time from requesting export closure to the successful MSC decision was 8.8 seconds in the recordings and an estimated 6.3 seconds with earlier checks. The model used the following grid sensor poll as a proxy for the mode report and allowed 80 ms for processing. It cannot establish inverter response or the duration of actual grid draw. Tests also covered stale evidence, duplicate events, operator takeover and loss of closure during the MSC check.
+
+**Risk and verification.** A slow device can still leave the house drawing briefly from the grid. Keep a pre-update backup and check startup for `2.3.116-haos127`. In monitor-only mode compare the export limit, EMS mode and measured grid flow without issuing commands. In dry-run check that import stays blocked and the exit targets Maximum Self Consumption (MSC) with export closed. Only supervised Automated operation can demonstrate actual timing. At a natural exit, compare Decision Trace request and observation times with grid and battery power. Confirm export closes before the MSC request and normal discharge resumes only after MSC is verified. Investigate sustained import, repeated mode requests or loss of operator control.
+
+**Rollback.** Restore the pre-update add-on backup or use the [previous release](https://github.com/Belot77/sigenergy-optimizer/releases/tag/v2.3.115-haos126), source `28a0e8324fcc3bba76c64f63c08ee7a04da596ba`. No configuration migration is required.
+
 ## Release 2.3.115-haos126
 
 **Discharge confirmation.** Previously, a delayed HA report after a small upward export adjustment could cause a safety closure and restart Evening Boost qualification. If the primary observation repeatedly sees only the old trusted report during an existing Automated discharge, the optimizer can now wait for updated evidence until six seconds from the original dispatch. It releases the operator lock for that observation. It never resends the increase during the retry. The new decision must still permit the same target. See the [eligibility and proof requirements](CONTROL_CONTRACT.md#delayed-discharge-confirmation).

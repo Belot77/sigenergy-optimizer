@@ -746,6 +746,14 @@ Unless another explicit overlay or safety rule owns a different value, normal PV
 
 When the final positive automatic import-write check detects Demand Window ON or untrusted evidence, the dispatcher follows the existing restrictive import-close path and withholds the price-only PV and discharge caps from that decision. The application remains failed. A cap already in effect may remain until a fresh authorized cycle can restore normal capability. Independent restrictive writes retain their existing authority checks. Physical grid power must be verified separately from the close request and limit readback.
 
+### Evening Boost handover during a Demand Window
+
+During a trusted active Demand Window, an Automated exit from Evening Boost to Maximum Self Consumption (MSC) with export blocked can recheck the current step early. A change to the configured grid export limit or Remote EMS mode in Home Assistant can prompt a fresh read. The event itself cannot confirm a command. If the early read is inconclusive, keep the normal recheck.
+
+First verify export closure after the close request. Then request MSC and verify a later report of that exact mode with export still closed. Keep import blocked and battery discharge restricted through both steps. Only restore otherwise permitted house supply under current Automated authority and Remote EMS control. Manual takeover, fallback and independent restrictions keep their existing priority.
+
+The existing WebSocket subscription supplies the change signal. Allow 100 ms for related reports, then attempt one read-only Home Assistant metadata check per matching request, bounded by 250 ms and the remaining normal wait. It runs outside the operator lock. A successful check brings forward the regular decision cycle, which obtains its own snapshot and revalidates authority. If that cycle still needs the same confirmation or loses export closure, keep the original deadline. The existing three-second wait applies to unrelated changes.
+
 ### Fallback recovery revalidates Demand Window (local O19)
 
 Before permissive fallback import recovery, include Demand Window in the same

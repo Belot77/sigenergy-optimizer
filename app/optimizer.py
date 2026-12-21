@@ -87,6 +87,8 @@ _HEARTBEAT_INTERVAL = 60  # seconds
 
 # Fixed window for coalescing rapid event bursts before a decision cycle.
 _DEBOUNCE_SECONDS = 3.0
+_HANDOVER_COALESCE_SECONDS = 0.10
+_HANDOVER_PROBE_TIMEOUT_SECONDS = 0.25
 
 # Five event-coalescing windows to bridge a brief measured-surplus dip. Only
 # newly reported strong measured surplus may renew this process-local proof.
@@ -171,7 +173,7 @@ _POWER_LIMIT_MAX_KW = 100.0
 # timestamp jitter; keep derived-flow coherence equally narrow and independent
 # of the much wider per-sensor freshness window.
 _DERIVED_POWER_FLOW_MAX_SKEW_SECONDS = 5.0
-_RUNTIME_SIGNATURE = "2.3.115-haos126"
+_RUNTIME_SIGNATURE = "2.3.116-haos127"
 _SOLAR_HANDOFF_HA_TIMEOUT_SECONDS = 3.0
 _MSC_EXPORT_PENDING_REASON = (
     "Waiting for confirmation of export closure and Maximum Self Consumption."
@@ -314,6 +316,11 @@ class _MscTransition:
     close_accepted: bool = False
     close_value: Optional[float] = None
     msc_accepted: bool = False
+    # Scheduling only. Never act on a WS event as actuator evidence.
+    boost_origin: tuple | None = None
+    demand_exit: bool = False
+    wake_request: tuple | None = None
+    wake_consumed: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -698,6 +705,8 @@ class SigEnergyOptimizer:
 
     def on_provider_state_observation(self, entity_id: str, old: object, new: object) -> None:
         """Capture discontinuity synchronously, before WS queue coalescing/drop."""
+        if entity_id in (self.cfg.grid_export_limit, self.cfg.ems_mode_select):
+            self._observe_handover_change(entity_id, old, new)
         self._refresh_solar_provider_source()
         if entity_id not in self._solar_provider_source:
             return
@@ -2158,8 +2167,22 @@ class SigEnergyOptimizer:
 
                 # Real entity state change — coalesce the bounded burst, then run.
                 logger.debug("Event-driven tick triggered by: %s", entity_id)
-                await self._drain_queue(_DEBOUNCE_SECONDS)
+                early = await self._drain_queue(_DEBOUNCE_SECONDS)
                 await self._safe_tick()
+                if early is not None:
+                    phase, deadline = early
+                    # The snapshot can still lag the event or the read-only probe.
+                    # Don't strand the original check until the next heartbeat.
+                    pending = self._pending_msc_status
+                    still_waiting = (
+                        pending is not None and pending is self._msc_transition
+                        and not (phase == "close" and pending.phase == "msc")
+                    )
+                    if self._last_cycle_error or still_waiting:
+                        await self._drain_queue(
+                            max(0.0, deadline - asyncio.get_running_loop().time()), allow_handover=False,
+                        )
+                        await self._safe_tick()
                 last_tick_ts = last_heartbeat_ts = datetime.now().timestamp()
 
             except asyncio.TimeoutError:
@@ -2174,11 +2197,99 @@ class SigEnergyOptimizer:
                 logger.exception("Event loop error: %s", exc)
                 await asyncio.sleep(5)
 
-    async def _drain_queue(self, window: float) -> None:
+    def _observe_handover_change(self, entity: str, old: object, new: object) -> None:
+        # A report can arrive before the service returns. Remember the dispatch
+        # it belongs to, but only consume it after a successful pending cycle.
+        t = getattr(self, "_msc_transition", None)
+        if t is None or t.boost_origin is None or not isinstance(new, dict):
+            return
+        close = t.phase == "close"
+        if entity != (self.cfg.grid_export_limit if close else self.cfg.ems_mode_select):
+            return
+        if not isinstance(old, dict) or old.get("state") == new.get("state"):
+            return
+        requested = t.close_requested_at if close else t.msc_requested_at
+        report = self._state_metadata_timestamp(new)
+        if (requested is None or report is None or report.timestamp() <= requested
+                or report.timestamp() > datetime.now(timezone.utc).timestamp() + 5.0):
+            return
+        if self._handover_value_matches(new, close):
+            t.wake_request = (t.phase, requested)
+        else:
+            t.wake_request = None
+
+    @staticmethod
+    def _handover_value_matches(row: dict, close: bool) -> bool:
+        if not close:
+            return row.get("state") == MODE_MAX_SELF
+        try:
+            return 0.0 <= float(row.get("state")) <= 0.011
+        except (ValueError, TypeError, OverflowError):
+            return False
+
+    def _handover_wake_current(self, t: _MscTransition, *, probing: bool = False) -> bool:
+        close = t.phase == "close"
+        return bool(
+            t.demand_exit and t is self._msc_transition and t is self._pending_msc_status
+            and t.wake_request is not None and (probing or t.wake_request != t.wake_consumed)
+            and t.wake_request == (t.phase, t.close_requested_at if close else t.msc_requested_at)
+            and t.close_accepted and (close or t.msc_accepted)
+            and self._number_settlement_requests.get(self.cfg.grid_export_limit)
+            == (t.close_value, t.close_requested_at, False)
+            and self._ws_connected and not self._manual_mode_override
+            and self._accepted_restrictive_settlement is None and self._accepted_restrictive_retry is None
+            and t.boost_origin == (t.identity, self._operator_epoch)
+            and t.identity == self._msc_maintenance_identity()
+        )
+
+    async def _probe_handover(self, t: _MscTransition, remaining: float) -> bool:
+        """One bounded read outside both locks. Only the normal tick can issue commands."""
+        request = t.wake_request
+        t.wake_consumed = request
+        cfg = self.cfg
+        entities = [cfg.demand_window_sensor, cfg.sigenergy_mode_select, cfg.ha_control_switch,
+                    cfg.grid_export_limit, cfg.ems_mode_select]
+        try:
+            rows = await asyncio.wait_for(
+                self.ha.get_state_report_metadata(entities),
+                timeout=min(_HANDOVER_PROBE_TIMEOUT_SECONDS, remaining),
+            )
+        except Exception:
+            return False
+        if (
+            not isinstance(rows, dict) or not all(isinstance(rows.get(e), dict) for e in entities)
+            or t.wake_request != request or not self._handover_wake_current(t, probing=True)
+            or rows[cfg.sigenergy_mode_select].get("state") != cfg.automated_option
+            or rows[cfg.ha_control_switch].get("state") != "on"
+            or rows[cfg.demand_window_sensor].get("state") != "on"
+        ):
+            return False
+        now = datetime.now(timezone.utc).timestamp()
+        demand = self._state_metadata_timestamp(rows[cfg.demand_window_sensor])
+        if demand is None or not 0 <= now - demand.timestamp() <= _DEMAND_WINDOW_MAX_AGE_SECONDS:
+            return False
+        for close, entity, boundary in (
+            (True, cfg.grid_export_limit, t.close_requested_at),
+            (False, cfg.ems_mode_select, t.msc_requested_at),
+        ):
+            if not close and t.phase == "close":
+                break
+            report = self._state_metadata_timestamp(rows[entity])
+            if (report is None or boundary is None or report.timestamp() <= boundary
+                    or not 0 <= now - report.timestamp() <= cfg.hvac_solar_data_max_age_seconds
+                    or not self._handover_value_matches(rows[entity], close)):
+                return False
+        return True
+
+    async def _drain_queue(
+        self, window: float, *, allow_handover: bool = True,
+    ) -> tuple[str, float] | None:
         """Consume queued items until a fixed deadline to coalesce one bounded burst."""
-        deadline = asyncio.get_event_loop().time() + window
+        loop = asyncio.get_event_loop()
+        deadline = loop.time() + window
+        wake_at = None
         while True:
-            remaining = deadline - asyncio.get_event_loop().time()
+            remaining = deadline - loop.time()
             settlement_wait = self._accepted_restrictive_wait_seconds()
             if settlement_wait is not None:
                 remaining = min(remaining, settlement_wait)
@@ -2193,6 +2304,21 @@ class SigEnergyOptimizer:
                 remaining = min(remaining, dip_wait)
             if remaining <= 0:
                 break
+            transition = getattr(self, "_pending_msc_status", None)
+            if allow_handover and transition is not None and self._handover_wake_current(transition):
+                if wake_at is None:
+                    wake_at = loop.time() + _HANDOVER_COALESCE_SECONDS
+                wait = wake_at - loop.time()
+                if wait <= 0:
+                    phase = transition.phase
+                    if await self._probe_handover(transition, remaining):
+                        return phase, deadline
+                    continue
+                shortened = wait < remaining
+                remaining = min(remaining, wait)
+            else:
+                shortened = False
+                wake_at = None
             try:
                 entity_id = await asyncio.wait_for(self.trigger_queue.get(), timeout=remaining)
                 self.trigger_queue.task_done()
@@ -2200,7 +2326,8 @@ class SigEnergyOptimizer:
                     self._solar_provider_urgent = False
                     break
             except asyncio.TimeoutError:
-                break
+                if not shortened:
+                    break
 
     async def _safe_tick(self) -> None:
         self._last_cycle_started = datetime.now(timezone.utc)
@@ -2272,6 +2399,7 @@ class SigEnergyOptimizer:
         batch: tuple[dict, dict, dict] | None = None,
     ) -> tuple[DischargeConfirmation, SolarState, Decision] | None:
         async with self._control_lock:
+            operator_epoch = self._operator_epoch
             application_committed = False
             application_attempted = False
             verified_evening_pending = False
@@ -2359,6 +2487,15 @@ class SigEnergyOptimizer:
                     raise error_type(application_result.error or "Actuator application failed")
                 self._pending_msc_status = None
                 self._last_decision = decision
+                if (
+                    self._msc_transition is not None
+                    and isinstance(application_result, _ActuatorApplicationResult)
+                    and application_result.automatic_application_completed
+                    and not application_result.fallback_attempted
+                    and decision.export_intent == BATTERY_EXPORT
+                    and decision.trace_values.get("battery_export_final_owner") == "evening_export_boost"
+                ):
+                    self._msc_transition.boost_origin = (getattr(state, "_msc_read_identity", None), operator_epoch)
                 self._commit_solar_dip_proof(state, decision, application_result)
                 if not decision.trace_gates.get("solar_surplus_dip_hold_active"):
                     self._solar_dip_recheck_at = None
@@ -2427,6 +2564,17 @@ class SigEnergyOptimizer:
                 raise
             except Exception as exc:
                 pending_msc = self._msc_transition if type(exc) is _MscTransitionPending else None
+                if pending_msc is not None:
+                    pending_msc.demand_exit = bool(
+                        pending_msc.boost_origin is not None
+                        and prev_decision is not None and prev_decision.export_intent == BATTERY_EXPORT
+                        and prev_decision.trace_values.get("battery_export_final_owner") == "evening_export_boost"
+                        and state.demand_window_observed and state.demand_window_active
+                        and state.sigenergy_mode_observed and state.sigenergy_mode == self.cfg.automated_option
+                        and state.ha_control_enabled and state.hvac_solar_inputs.live_snapshot
+                        and decision.ems_mode == MODE_MAX_SELF and decision.export_intent == EXPORT_BLOCKED
+                        and decision.export_limit <= 0.011 and decision.import_limit <= 0.011
+                    )
                 if not isinstance(exc, _AcceptedRestrictiveSettlementPending):
                     self._retire_accepted_restrictive_settlement(require_close=True)
                     if not isinstance(exc, _AcceptedRestrictiveSettlementExpired):
@@ -8798,7 +8946,11 @@ class SigEnergyOptimizer:
                 self._msc_transition = _MscTransition(close_request_state=s)
         elif self._msc_transition is not None and _pending_reader_current():
             # Config invalidation also retains a barrier without request proof.
-            self._msc_transition = _MscTransition(close_request_state=s)
+            # Carry only the scheduling origin of a completed Boost. No proof
+            # or request from the discharge placeholder survives this reset.
+            self._msc_transition = _MscTransition(
+                close_request_state=s, boost_origin=self._msc_transition.boost_origin,
+            )
 
         def _maintenance_current() -> bool:
             epoch = maintenance_epoch

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.116-haos127
+
+Shortened the wait for fresh Home Assistant readings when Automated Evening Boost ends with export blocked during a confirmed Demand Window. If the early check lacks evidence, the normal recheck remains scheduled. Import blocking, battery restrictions and manual controls are unchanged. Brief grid draw is still possible.
+
 ## 2.3.115-haos126
 
 When Home Assistant keeps reporting the same old export limit after accepting an increase during Automated battery discharge, the optimizer can now wait for a fresh report for up to six seconds from the original request. The extra observation releases the operator lock and never resends the increase. A changed policy, contradictory report or timeout triggers the existing safety checks. Manual, Force and Block can take over during observation. No settings changes are needed.
