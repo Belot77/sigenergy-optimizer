@@ -1,5 +1,11 @@
 # SigEnergy Optimizer for Home Assistant OS
 
+## Release 2.3.117-haos128
+
+Morning Dump can now resume once after a single missed Home Assistant sun reading. It still stops immediately. Before it resumes, the optimizer must confirm that export closed, verify Maximum Self Consumption, observe 30 seconds of settled grid flow and check the forecast and battery limits again. A real refill shortfall, the configured SoC floor or another dropout still ends Dump for that morning.
+
+No settings changes are needed. [Recovery rules](docs/CONTROL_CONTRACT.md#morning-dump-recovery-after-one-missed-sun-reading) · [Verification and rollback](docs/AI_HANDOVER.md#release-23117-haos128)
+
 ## Release 2.3.116-haos127
 
 When Automated Evening Boost ends during a confirmed Demand Window, the house can briefly draw from the grid while the battery switches back to Maximum Self Consumption. The optimizer can now recheck export closure and the EMS mode sooner when Home Assistant reports a change. Both checks still have to pass before the battery resumes normal house supply. No settings changes are needed. [Handover rules](docs/CONTROL_CONTRACT.md#evening-boost-handover-during-a-demand-window) · [Verification and rollback](docs/AI_HANDOVER.md#release-23116-haos127)
