@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.117-haos128
+
+Automated Morning Dump can recover once after an isolated untrusted sun observation. Recovery requires confirmed closure and self-consumption, fresh reports showing 30 seconds of settled grid flow and a new eligible decision using the same verified forecast. A second interruption or failed check leaves Dump off for that window. Added Decision Trace recovery status and simulated HA regression coverage.
+
 ## 2.3.116-haos127
 
 Shortened the wait for fresh Home Assistant readings when Automated Evening Boost ends with export blocked during a confirmed Demand Window. If the early check lacks evidence, the normal recheck remains scheduled. Import blocking, battery restrictions and manual controls are unchanged. Brief grid draw is still possible.

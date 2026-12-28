@@ -1,5 +1,15 @@
 # SigEnergy Optimizer AI Handover
 
+## Release 2.3.117-haos128
+
+**Morning Dump recovery.** Previously a single untrusted sun report could retire Dump for the rest of a productive morning. The optimizer keeps the immediate close and allows one narrowly qualified recovery. See [the control contract](CONTROL_CONTRACT.md#morning-dump-recovery-after-one-missed-sun-reading). A missed opportunity remains preferable to resuming with uncertain authority or energy. The memory is process-local. No new options or provider refreshes are required.
+
+**Offline checks.** Replay recorded decision intervals and power observations with fake HA readbacks and a synthetic qualifying forecast. Check that the isolated interruption recovers after settlement, a simultaneous energy shortfall stays retired, and stale decisions, duplicate reports, interrupted writes, changed authority, floor rebound and a second loss cannot restart Dump. The tests in `tests/test_morning_dump_recovery*.py` exercise these paths without plant access.
+
+**Live verification.** Check startup for `2.3.117-haos128`. During normal Automated use, look for `values.morning_dump_recovery` in the downloaded Decision Trace. A successful sequence shows `waiting_for_msc`, `qualifying` and `resumed`. A rejected attempt can show `retired`. Compare measured export, battery power, SoC and limit readback separately. Monitor-only observation and dry-run decisions cannot advance recovery or establish physical acceptance. Do not force a sensor outage to test this.
+
+**Rollback.** Keep a pre-update add-on backup. Restore the previous .127 installation and configuration if unexpected discharge or cycling occurs. The prior version keeps Dump retired after the first refill veto.
+
 ## Release 2.3.116-haos127
 
 **Demand Window handover.** Previously, each Home Assistant update could wait through the normal three-second delay while battery discharge was restricted. During an eligible [Evening Boost exit](CONTROL_CONTRACT.md#evening-boost-handover-during-a-demand-window), a matching export limit or EMS mode change can now trigger an earlier check. If the fresh reading lags behind the event, the normal recheck remains available.

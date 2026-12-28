@@ -17,7 +17,7 @@ import asyncio
 import hashlib
 import json
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
 from decimal import Decimal, ROUND_FLOOR
 import logging
@@ -43,6 +43,7 @@ from .forecast_utils import (
 )
 from .ha_client import HAClient
 from .import_topup_ledger import ImportTopupLedger
+from .morning_dump_recovery import DumpAnchor, DumpRecovery
 from .msc_settlement_evidence import MscSettlementEvidence
 from .models import (
     BATTERY_EXPORT,
@@ -173,7 +174,7 @@ _POWER_LIMIT_MAX_KW = 100.0
 # timestamp jitter; keep derived-flow coherence equally narrow and independent
 # of the much wider per-sensor freshness window.
 _DERIVED_POWER_FLOW_MAX_SKEW_SECONDS = 5.0
-_RUNTIME_SIGNATURE = "2.3.116-haos127"
+_RUNTIME_SIGNATURE = "2.3.117-haos128"
 _SOLAR_HANDOFF_HA_TIMEOUT_SECONDS = 3.0
 _MSC_EXPORT_PENDING_REASON = (
     "Waiting for confirmation of export closure and Maximum Self Consumption."
@@ -390,6 +391,10 @@ class SigEnergyOptimizer:
         self._morning_pv_floor_continuation: Optional[tuple[str, str]] = None
         self._morning_dump_retired_window_id: Optional[str] = None
         self._morning_dump_floor_retired_window_id: Optional[str] = None
+        self._dump_anchor: DumpAnchor | None = None
+        self._dump_recovery: DumpRecovery | None = None
+        self._dump_recovery_used: str | None = None
+        self._dump_generation = 0
         self._evening_boost_reentry = _EveningBoostReentry()
         self._evening_boost_report_high_water: Optional[float] = None
         self._evening_boost_last_clock: Optional[tuple[float, float]] = None
@@ -3954,6 +3959,7 @@ class SigEnergyOptimizer:
         s.solcast_provider_source = self._solar_provider_source
         s.solcast_provider_continuity = self._ws_connected
         handoff_revision = self._solar_provider_revision
+        s._dump_provider_revision = handoff_revision
         handoff_witness = {}
         cached_handoff_forecast = None
         if s.solcast_provider_continuity and (
@@ -4886,6 +4892,7 @@ class SigEnergyOptimizer:
         """Translate the full YAML variable block into a Decision object."""
         cfg = self.cfg
         d = Decision()
+        d._dump_generation = self._dump_generation
         now = datetime.now()
         now_ts = now.timestamp()
         demand_window_observation_trusted = bool(s.demand_window_observed)
@@ -5290,9 +5297,17 @@ class SigEnergyOptimizer:
             morning_dump_current_window_id is not None
             and morning_dump_current_window_id == self._morning_dump_floor_retired_window_id
         )
+        # Only a fresh decision can request the single re-entry. Retirement
+        # remains committed until this exact application succeeds.
+        recovery = self._dump_recovery
+        retry_dump = bool(
+            recovery and morning_dump_refill_window_retired
+            and morning_dump_window == recovery.anchor.window and dump_pv_floor_passed
+            and self._dump_retry_ready(s, recovery, now_ts)
+        )
         morning_dump_active = bool(
             (dump_pv_floor_passed or dump_pv_floor_continuing)
-            and not morning_dump_refill_window_retired
+            and (not morning_dump_refill_window_retired or retry_dump)
             and not morning_dump_floor_window_retired
             and battery_soc_trusted
             and battery_capacity_trusted
@@ -5323,6 +5338,8 @@ class SigEnergyOptimizer:
                 ),
             )
         )
+        if retry_dump and morning_dump_active:
+            d._dump_retry = (recovery, id(s))
         within_morning_grace = (
             cfg.morning_dump_enabled
             and morning_dump_end_ts is not None
@@ -8753,8 +8770,16 @@ class SigEnergyOptimizer:
     async def _apply(
         self, s: SolarState, d: Decision,
     ) -> _ActuatorApplicationResult:
+        # Consume prior proof before any await. Failure or cancellation leaves
+        # the restrictive retirement intact and cannot orphan a live retry.
+        prior, self._dump_anchor = self._dump_anchor, None
+        recovery, self._dump_recovery = self._dump_recovery, None
+        retry = self._admit_dump_retry(recovery, s, d)
         self._morning_pv_floor_continuation = None
-        self._apply_morning_dump_retirement(d, s)
+        self._apply_morning_dump_retirement(d, s, retry=retry)
+        if recovery is None and prior and d.trace_values.get("morning_dump_refill_retire_candidate"):
+            recovery = self._start_dump_recovery(prior, s, d)
+        closure_proven = bool(recovery and not retry and self._msc_transition_observed(s))
         self._msc_diagnostic("start")
         self._msc_diagnostic_phase = "primary"
         self._msc_diagnostic_context = {
@@ -8765,7 +8790,12 @@ class SigEnergyOptimizer:
         }
         self._msc_last_number_observation = {}
         try:
-            result = await self._apply_with_msc_proof(s, d)
+            if retry:
+                async with AsyncExitStack() as interrupted:
+                    result = await self._apply_with_msc_proof(s, d, interrupted=interrupted)
+                    interrupted.pop_all()
+            else:
+                result = await self._apply_with_msc_proof(s, d)
         except _DischargeSuperseded:
             self._msc_diagnostic("finish", "cancelled")
             raise
@@ -8823,6 +8853,10 @@ class SigEnergyOptimizer:
             and not result.fallback_attempted and not result.transition_pending
             and not result.restrictive_settlement_pending
         )
+        if recovery:
+            self._finish_dump_recovery(
+                recovery, s, d, result, completed_automatic, closure_proven, retry,
+            )
         if (
             completed_automatic and d.morning_dump_active and d.export_intent == BATTERY_EXPORT
             and d.trace_values.get("battery_export_final_owner") == "morning_dump"
@@ -8834,6 +8868,7 @@ class SigEnergyOptimizer:
                     and window[0] != self._morning_dump_floor_retired_window_id):
                 self._morning_dump_applied_window = window
                 self._morning_pv_floor_continuation = ("morning_dump", window[0])
+                self._dump_anchor = self._completed_dump_anchor(window, s, d)
         elif (
             completed_automatic and d.morning_slow_charge_active
             and d.trace_gates.get("morning_slow_genuinely_owns_charging")
@@ -8850,6 +8885,8 @@ class SigEnergyOptimizer:
         self,
         s: SolarState,
         d: Decision,
+        *,
+        interrupted: AsyncExitStack | None = None,
     ) -> _ActuatorApplicationResult:
         cfg = self.cfg
         ha = self.ha
@@ -8898,6 +8935,8 @@ class SigEnergyOptimizer:
         last_mode_requested_at: Optional[float] = None
         application_identity = self._msc_maintenance_identity()
         operator_epoch = self._operator_epoch
+        dump_retry = d._dump_retry[0] if getattr(d, "_dump_retry_admitted", False) else None
+        dump_evidence = (cfg.grid_import_limit, cfg.demand_window_sensor, cfg.sun_entity)
         resume = self._discharge_resume
         confirming = resume is not None
         export_started = None
@@ -9153,6 +9192,12 @@ class SigEnergyOptimizer:
             )
             if battery_discharge_capability:
                 evidence[cfg.grid_export_limit] = {}
+            retry_write = bool(
+                dump_retry and not restrictive and recovery is None and value > .011
+                and (entity == cfg.grid_export_limit or battery_discharge_capability)
+            )
+            if retry_write:
+                evidence.update({key: {} for key in dump_evidence})
             if not await _authority_permits(restrictive=restrictive, evidence=evidence):
                 return False
             if self._accepted_restrictive_error() is not None or (not restrictive and not _accepted_budget_current()):
@@ -9284,6 +9329,8 @@ class SigEnergyOptimizer:
             # independent Demand Window safety close, before recording a write.
             if recovery_budget_current is not None and not recovery_budget_current():
                 return False
+            if retry_write and not self._dump_dispatch_current(s, dump_retry, evidence):
+                return False
             requested_at = datetime.now(timezone.utc).timestamp()
             if entity == cfg.grid_export_limit and exact:
                 export_started = asyncio.get_running_loop().time()
@@ -9331,7 +9378,11 @@ class SigEnergyOptimizer:
         async def _automatic_mode(mode: str, *, restrictive: bool = False) -> bool:
             nonlocal last_mode_requested_at
             evidence = {cfg.grid_export_limit: {}} if mode in DISCHARGE_MODES else {}
+            if dump_retry and mode in DISCHARGE_MODES:
+                evidence.update({key: {} for key in dump_evidence})
             if not await _authority_permits(restrictive=restrictive, evidence=evidence):
+                return False
+            if dump_retry and mode in DISCHARGE_MODES and not self._dump_dispatch_current(s, dump_retry, evidence):
                 return False
             if self._accepted_restrictive_error() is not None or (not restrictive and not _accepted_budget_current()):
                 return False
@@ -10114,6 +10165,18 @@ class SigEnergyOptimizer:
         ems_mode_to_apply = d.ems_mode
         near_zero = 0.011
 
+        if interrupted is not None:
+            # A request can reach the plant before an interrupted HA await
+            # returns. Re-read authority and bound cleanup, then propagate.
+            async def close_interrupted_dump() -> None:
+                try:
+                    async with asyncio.timeout(5):
+                        await _safe_fallback("Morning Dump recovery interrupted during dispatch")
+                except Exception:
+                    logger.warning("Could not confirm interrupted Morning Dump closure")
+
+            interrupted.push_async_callback(close_interrupted_dump)
+
         if ems_mode_to_apply in DISCHARGE_MODES:
             # Remember even an attempted entry: the next safe return must prove
             # closure independently of whether a discharge write reports success.
@@ -10587,6 +10650,14 @@ class SigEnergyOptimizer:
         # exceed 100 when overnight load exceeds full battery capacity, which is valid
         # for internal logic but rejected by input_number entities with max: 100.
         await ha.set_input_number(cfg.min_soc_to_sunrise_helper, min(d.min_soc_to_sunrise, 100.0))
+
+        if dump_retry:
+            evidence = {key: {} for key in dump_evidence}
+            if not await _authority_permits(evidence=evidence):
+                await _independent_restrictions()
+                return _authority_paused()
+            if application_failures or not self._dump_dispatch_current(s, dump_retry, evidence):
+                return await _safe_fallback("Morning Dump recovery lost confirmation during application")
 
         if application_failures:
             if reused_msc_epoch is not None or maintenance_epoch is not None:
@@ -12402,6 +12473,171 @@ class SigEnergyOptimizer:
                 break
         return found
 
+    def _dump_control_current(self, s: SolarState) -> bool:
+        return bool(
+            s.hvac_solar_inputs.live_snapshot and self._ws_connected
+            and getattr(s, "_msc_read_identity", None) == self._msc_maintenance_identity()
+            and s.sigenergy_mode_observed and s.sigenergy_mode == self.cfg.automated_option
+            and not self._manual_mode_override and not self._direct_ess_overrides
+            and s.ha_control_enabled and s.ha_control_switch_available and s.ha_control_switch_state == "on"
+            and s.demand_window_observed and not s.demand_window_active
+            and s.current_import_limit_observed and 0 <= s.current_import_limit <= .011
+            and s.battery_capacity_trusted and s.available_discharge_energy_trusted
+            and s.battery_soc_trusted and self.cfg.morning_dump_min_soc < s.battery_soc <= 100
+            and s.pv_power_trusted and s.load_power_trusted
+            and self._accepted_restrictive_settlement is None and self._accepted_restrictive_retry is None
+            and self._discharge_resume is None
+        )
+
+    def _completed_dump_anchor(self, window, s: SolarState, d: Decision) -> DumpAnchor | None:
+        deadline = d.trace_values.get("morning_slow_refill_deadline_ts")
+        if (self._dump_recovery_used == window[0] or not deadline
+                or not d.trace_gates.get("morning_dump_refill_timing_feasible")
+                or not d.trace_gates.get("morning_dump_pv_forecast_floor_passed")
+                or not d.trace_gates.get("solar_provider_authority_trusted")
+                or not self._solar_provider_verified_evidence or not self._dump_control_current(s)):
+            return None
+        return DumpAnchor(window, deadline, (s._msc_read_identity, self._operator_epoch),
+                          self._solar_provider_verified_evidence, monotonic())
+
+    def _start_dump_recovery(self, anchor: DumpAnchor, s: SolarState, d: Decision) -> DumpRecovery | None:
+        # A missing deadline masks later checks in the normal timing assessment.
+        # Recompute with the previous horizon ONLY to veto a coincident deficit.
+        now = monotonic()
+        day, _, end = anchor.window
+        if not (
+            self._morning_dump_retired_window_id == day and self._dump_recovery_used != day
+            and d.trace_values.get("morning_dump_refill_retire_candidate") == anchor.window
+            and d.trace_values.get("morning_dump_refill_timing_reason") == "refill_deadline_untrusted"
+            and s.sun_state_observation_trusted is False and not s.sunset_observation_trusted
+            and s.current_ems_mode in DISCHARGE_MODES and self._msc_report_is_current(s, ems=True)
+            and s.ems_mode_observed and self._dump_control_current(s)
+            and anchor.identity == (s._msc_read_identity, self._operator_epoch)
+            and 0 <= now - anchor.completed <= 15
+            and s.solcast_provider_continuity and self._solar_provider_verified_evidence == anchor.provider
+            and self._solar_provider_metadata_loss_only(s, self._solar_provider_payload_evidence(s))
+            and s.morning_daily_pv_forecast_kwh.get(day, 0) >= self.cfg.morning_min_daily_pv_forecast_kwh
+        ):
+            return None
+        check = self._refill_timing_assessment(
+            self._normalize_detailed_forecast(s.solcast_detailed), detailed_source_trusted=True,
+            window_start_ts=end, refill_deadline_ts=anchor.deadline,
+            slow_charge_end_ts=d.trace_values["morning_slow_owner_end_ts"],
+            fill_need_kwh=d.trace_values["bat_fill_need_kwh"],
+            slow_phase_enabled=self.cfg.morning_slow_charge_enabled,
+            trusted_charge_capability_kw=self._trusted_charge_capability_kw(s),
+        )
+        if not check["evidence_trusted"] or not check["timing_passed"]:
+            return None
+        self._dump_recovery_used = day
+        self._dump_generation += 1
+        return DumpRecovery(anchor, now, now)
+
+    def _dump_dispatch_current(
+        self, s: SolarState, recovery: DumpRecovery, evidence: dict | None = None,
+    ) -> bool:
+        anchor = recovery.anchor
+        observed = datetime.now(timezone.utc)
+        wall = observed.timestamp()
+        if evidence is not None:
+            cfg = self.cfg
+            sun = evidence.get(cfg.sun_entity) or {}
+            attrs = sun.get("attributes") or {}
+            demand = evidence.get(cfg.demand_window_sensor) or {}
+            limit = evidence.get(cfg.grid_import_limit) or {}
+            try:
+                if not (
+                    sun.get("state") == ("above_horizon" if s.sun_above_horizon else "below_horizon")
+                    and isinstance(attrs, dict)
+                    and self._solar_provider_instant(attrs.get("next_rising")) == s.next_sunrise_ts
+                    and self._solar_provider_instant(attrs.get("next_setting")) == s.next_sunset_ts
+                    and demand.get("state") == "off" and 0 <= float(limit.get("state")) <= .011
+                    and self._state_metadata_is_fresh(demand, _DEMAND_WINDOW_MAX_AGE_SECONDS, observed_at=observed)
+                    and all(self._state_metadata_is_fresh(row, cfg.hvac_solar_data_max_age_seconds,
+                                                          observed_at=observed) for row in (sun, limit))
+                ):
+                    return False
+            except (TypeError, ValueError, OverflowError):
+                return False
+        return bool(
+            recovery.current(monotonic()) and self._morning_dump_window_current(anchor.window, wall)
+            and anchor.identity == (getattr(s, "_msc_read_identity", None), self._operator_epoch)
+            and self._dump_control_current(s)
+            and self._solar_provider_verified_evidence == anchor.provider
+            and getattr(s, "_dump_provider_revision", None) == self._solar_provider_revision
+            and (self._solar_provider_ws_high_water is None
+                 or self._solar_provider_ws_high_water <= anchor.provider[2])
+            and self._solar_provider_authority_current(s, wall)
+        )
+
+    def _dump_retry_ready(self, s: SolarState, recovery: DumpRecovery, wall: float) -> bool:
+        if (self._msc_transition is not None or not self._msc_exact_observed(s)
+                or not self._dump_dispatch_current(s, recovery)):
+            return False
+        sample = recovery.sample(s, monotonic(), wall)
+        return sample is not None and sample.ready()
+
+    def _admit_dump_retry(self, recovery: DumpRecovery | None, s: SolarState, d: Decision) -> bool:
+        ticket = getattr(d, "_dump_retry", None)
+        d._dump_retry_admitted = False
+        if not (ticket and recovery and ticket[0] is recovery and ticket[1] == id(s)
+                and d.morning_dump_active and d.export_intent == BATTERY_EXPORT
+                and d.trace_values.get("battery_export_final_owner") == "morning_dump"
+                and d.ems_mode in DISCHARGE_MODES and d.export_limit > .011 and d.import_limit == 0
+                and d.trace_gates.get("solar_provider_authority_trusted")
+                and d.trace_values.get("morning_dump_application_window") == recovery.anchor.window
+                and self._morning_dump_floor_retired_window_id != recovery.anchor.window[0]
+                and self._dump_retry_ready(s, recovery, datetime.now().timestamp())):
+            return False
+        d._dump_retry_admitted = True
+        return True
+
+    def _finish_dump_recovery(
+        self, recovery: DumpRecovery, s: SolarState, d: Decision, result: _ActuatorApplicationResult,
+        completed: bool, closure_proven: bool, retry: bool,
+    ) -> None:
+        v = d.trace_values
+        v["morning_dump_recovery"] = "retired"
+        if (result.fallback_attempted or result.restrictive_settlement_pending
+                or not (completed or result.automatic_transition_pending)
+                or not self._dump_control_current(s) or d.import_limit > 0):
+            return
+        now = monotonic()
+        if not recovery.current(now):
+            return
+        if v.get("morning_dump_refill_retire_candidate"):
+            if (recovery.started == recovery.last_check and not recovery.settled
+                    and self._dump_generation == d._dump_generation + 1
+                    and result.automatic_transition_pending and d.ems_mode == MODE_MAX_SELF):
+                self._dump_recovery = recovery
+                v["morning_dump_recovery"] = "waiting_for_msc"
+            return
+        if (v.get("morning_dump_application_window") != recovery.anchor.window
+                or not d.trace_gates.get("morning_dump_pv_forecast_floor_passed")
+                or not d.trace_gates.get("morning_dump_refill_timing_feasible")
+                or not self._dump_dispatch_current(s, recovery)):
+            return
+        if retry:
+            if completed:
+                self._morning_dump_retired_window_id = None
+                self._dump_generation += 1
+                d.trace_gates["morning_dump_refill_window_retired"] = False
+                v["morning_dump_refill_retirement_reason"] = "not_retired"
+                v["morning_dump_recovery"] = "resumed"
+            return
+        if d.ems_mode != MODE_MAX_SELF or d.export_intent == BATTERY_EXPORT:
+            return
+        if not recovery.settled and result.automatic_transition_pending:
+            self._dump_recovery = replace(recovery, last_check=now)
+            v["morning_dump_recovery"] = "waiting_for_msc"
+            return
+        if (not completed or self._msc_transition is not None or not self._msc_exact_observed(s)
+                or not (closure_proven or recovery.settled)):
+            return
+        self._dump_recovery = replace(recovery, settled=True).sample(s, now, datetime.now().timestamp())
+        if self._dump_recovery:
+            v["morning_dump_recovery"] = "qualifying"
+
     @staticmethod
     def _morning_dump_window_current(window: object, now_ts: float) -> bool:
         return bool(
@@ -12412,7 +12648,9 @@ class SigEnergyOptimizer:
             and window[1] <= now_ts <= window[2]
         )
 
-    def _apply_morning_dump_retirement(self, d: Decision, s: Optional[SolarState] = None) -> None:
+    def _apply_morning_dump_retirement(
+        self, d: Decision, s: Optional[SolarState] = None, *, retry: bool = False,
+    ) -> None:
         """Retire only the current applied episode; keep decisions side-effect free."""
         now_ts = datetime.now().timestamp()
         candidate = d.trace_values.get("morning_dump_refill_retire_candidate")
@@ -12445,7 +12683,8 @@ class SigEnergyOptimizer:
             and window[0] == self._morning_dump_floor_retired_window_id
         )
         if (isinstance(window, tuple) and len(window) == 3
-                and (refill_retired or floor_retired)
+                and ((refill_retired and not retry) or floor_retired
+                     or getattr(d, "_dump_generation", 0) != self._dump_generation)
                 and d.export_intent == BATTERY_EXPORT
                 and d.trace_values.get("battery_export_final_owner") == "morning_dump"):
             # A decision captured before another restrictive application must
